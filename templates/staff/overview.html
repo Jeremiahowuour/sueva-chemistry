@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Shared stock · Sueva Enterprises{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">STAFF WORKSPACE</p><h1>Shared stock &amp; alerts</h1><p class="muted">Read-only inventory and sales activity shared with the whole team · {{ today|date:"d M Y" }}</p></div><a class="button secondary" href="{% url 'staff_sale_history' %}">View sale history →</a></div>
+<section class="metric-grid alert-grid" data-stats-url="{% url 'staff_shared_stats' %}">
+  <a class="metric-card alert-card" href="{% url 'shared_stock_list' %}"><span class="metric-label">Available stock</span><strong><span data-stat="available_units">{{ stats.available_units }}</span> <small>units</small></strong><small><span data-stat="available_products">{{ stats.available_products }}</span> active products</small></a>
+  <a class="metric-card alert-card" href="{% url 'inventory_alert' alert_type='sold-today' %}"><span class="metric-label">Today's sold stock</span><strong><span data-stat="sold_units">{{ stats.sold_units }}</span> <small>units</small></strong><small>Retail <span data-stat="sold_retail_units">{{ stats.sold_retail_units }}</span> · Wholesale <span data-stat="sold_wholesale_units">{{ stats.sold_wholesale_units }}</span></small></a>
+  <a class="metric-card alert-card alert-red" href="{% url 'inventory_alert' alert_type='expired' %}"><span class="metric-label">Expired batches</span><strong data-stat="expired_batches">{{ stats.expired_batches }}</strong><small>Do not dispense or sell</small></a>
+  <a class="metric-card alert-card alert-orange" href="{% url 'inventory_alert' alert_type='expiring-14' %}"><span class="metric-label">Expiring within 14 days</span><strong data-stat="expiring_14_batches">{{ stats.expiring_14_batches }}</strong><small>Urgent expiry check</small></a>
+  <a class="metric-card alert-card alert-yellow" href="{% url 'inventory_alert' alert_type='expiring-30-90' %}"><span class="metric-label">Expiring in 30–90 days</span><strong data-stat="expiring_30_90_batches">{{ stats.expiring_30_90_batches }}</strong><small>Upcoming expiry window</small></a>
+  <a class="metric-card alert-card" href="{% url 'inventory_alert' alert_type='low-stock' %}"><span class="metric-label">Low stock</span><strong data-stat="low_stock_products">{{ stats.low_stock_products }}</strong><small>Products at reorder level</small></a>
+</section>
+<section class="panel">
+  <div class="panel-head"><div><h2>Restock watch</h2><p class="muted">Sellable units compared to each product's reorder level</p></div></div>
+  <div class="table-wrap"><table class="data-table"><thead><tr><th>Medicine</th><th>Available stock</th><th>Reorder at</th><th>Status</th></tr></thead><tbody>
+  {% for product in low_stock %}<tr><td>{{ product.name }}</td><td><span class="stock-count low">{{ product.stock_units }} {{ product.base_unit }}</span></td><td>{{ product.reorder_level }}</td><td><a href="{% url 'inventory_alert' alert_type='low-stock' %}">View restock list</a></td></tr>{% empty %}<tr><td colspan="4" class="empty-state">No products currently need reordering.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const grid = document.querySelector("[data-stats-url]");
+  const refresh = async () => {
+    try {
+      const response = await fetch(grid.dataset.statsUrl, {
+        credentials: "same-origin",
+        cache: "no-store"
+      });
+      if (!response.ok) return;
+      const stats = await response.json();
+      grid.querySelectorAll("[data-stat]").forEach((node) => {
+        const key = node.dataset.stat;
+        if (Object.prototype.hasOwnProperty.call(stats, key)) node.textContent = stats[key];
+      });
+    } catch (error) {
+      console.error("Could not refresh shared stock statistics.", error);
+    }
+  };
+  window.setInterval(refresh, 20000);
+})();
+</script>
+{% endblock %}

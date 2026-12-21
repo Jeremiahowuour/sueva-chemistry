@@ -1,0 +1,155 @@
+.inline-role-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 210px;
+}
+
+.inline-role-form select {
+  min-width: 120px;
+  padding: 8px;
+  font-size: 10px;
+}
+
+.inline-role-form .button {
+  white-space: nowrap;
+}
+
+.alert-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.alert-card {
+  display: block;
+  min-width: 0;
+  color: #152c29;
+  text-decoration: none;
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+
+.alert-card:hover {
+  transform: translateY(-2px);
+  border-color: #b7d0c3;
+  box-shadow: 0 8px 24px #18392e12;
+}
+
+.alert-card strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alert-card strong small {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.alert-red {
+  border-top: 3px solid #d46250;
+}
+
+.alert-orange {
+  border-top: 3px solid #e08b44;
+}
+
+.alert-yellow {
+  border-top: 3px solid #d2ae45;
+}
+
+.alert-card.alert-red strong {
+  color: #b9493d;
+}
+
+.alert-card.alert-orange strong {
+  color: #b66b2b;
+}
+
+.alert-card.alert-yellow strong {
+  color: #9c7d27;
+}
+
+.owner-profit {
+  border-top-width: 3px;
+}
+
+.alert-search {
+  max-width: 460px;
+  margin-bottom: 18px;
+}
+
+.alert-search > div {
+  display: flex;
+  gap: 8px;
+}
+
+.alert-search .button {
+  flex: none;
+}
+
+.batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.danger-button {
+  background: #fff0ec;
+  color: #b9493d;
+}
+
+.status.urgent {
+  background: #fff0e5;
+  color: #bd642a;
+}
+
+.profit-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 36px;
+  padding: 8px 0;
+}
+
+.profit-summary span,
+.profit-summary strong {
+  display: block;
+}
+
+.profit-summary span {
+  color: #74837b;
+  font-size: 11px;
+}
+
+.profit-summary strong {
+  margin-top: 7px;
+  font-size: 22px;
+}
+
+.checkout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.payment-field {
+  max-width: 240px;
+  margin-bottom: 20px;
+}
+
+@media (max-width: 850px) {
+  .alert-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .alert-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .checkout-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+}

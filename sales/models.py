@@ -1,0 +1,298 @@
+from decimal import Decimal
+
+from django.conf import settings
+from django.core.validators import MinValueValidator
+from django.db import models
+from django.db.models import Q, Sum
+from django.utils import timezone
+
+
+class UserProfile(models.Model):
+    class Role(models.TextChoices):
+        OWNER = "owner", "Owner / Director"
+        MANAGER = "manager", "Manager"
+        RETAIL_CASHIER = "retail_cashier", "Retail Cashier"
+        WHOLESALE_CLERK = "wholesale_clerk", "Wholesale Clerk"
+        DUAL_SALES = "dual_sales", "Shop Attendant (Dual)"
+        DOCTOR = "doctor", "Doctor"
+        LAB_TECH = "lab_tech", "Lab Technician"
+        WARD_NURSE = "ward_nurse", "Ward Nurse"
+        CHIEF_PHARMACIST = "chief_pharmacist", "Chief Pharmacist"
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile"
+    )
+    role = models.CharField(
+        max_length=24, choices=Role.choices, default=Role.RETAIL_CASHIER
+    )
+
+    @property
+    def can_manage(self):
+        return self.role in {self.Role.OWNER, self.Role.MANAGER}
+
+    @property
+    def is_owner(self):
+        return self.role == self.Role.OWNER
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        role_groups = self.user.groups.filter(name__startswith="sueva:")
+        group = role_group(self.role)
+        if group is not None:
+            self.user.groups.remove(*role_groups.exclude(pk=group.pk))
+            self.user.groups.add(group)
+        else:
+            self.user.groups.remove(*role_groups)
+
+    def __str__(self):
+        return f"{self.user.get_username()} — {self.get_role_display()}"
+
+
+class Product(models.Model):
+    sku = models.CharField(max_length=32, unique=True)
+    name = models.CharField(max_length=160)
+    generic_name = models.CharField(max_length=160, blank=True)
+    base_unit = models.CharField(max_length=32, default="tablet")
+    pack_unit = models.CharField(max_length=32, default="box")
+    units_per_pack = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)]
+    )
+    buying_price = models.DecimalField(
+        max_digits=10, decimal_places=2, validators=[MinValueValidator(0)]
+    )
+    retail_selling_price = models.DecimalField(
+        max_digits=10, decimal_places=2, validators=[MinValueValidator(0)]
+    )
+    wholesale_selling_price = models.DecimalField(
+        max_digits=10, decimal_places=2, validators=[MinValueValidator(0)]
+    )
+    minimum_wholesale_qty = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)]
+    )
+    retail_safety_reserve = models.PositiveIntegerField(default=0)
+    reorder_level = models.PositiveIntegerField(default=20)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(units_per_pack__gte=1), name="product_pack_units_positive"
+            ),
+            models.CheckConstraint(
+                condition=Q(minimum_wholesale_qty__gte=1),
+                name="product_wholesale_minimum_positive",
+            ),
+        ]
+        permissions = [
+            ("view_cost_prices", "Can view buying prices and cost data"),
+        ]
+
+    @property
+    def stock_units(self):
+        total = self.batches.filter(
+            status=StockBatch.Status.ACTIVE,
+            expiry_date__gt=timezone.localdate(),
+        ).aggregate(
+            total=Sum("quantity_remaining")
+        )["total"]
+        return total or 0
+
+    @property
+    def stock_packs(self):
+        return self.stock_units // self.units_per_pack
+
+    @property
+    def retail_price(self):
+        return self.retail_selling_price
+
+    @property
+    def wholesale_price(self):
+        return self.wholesale_selling_price
+
+    @property
+    def low_stock_threshold(self):
+        return self.reorder_level
+
+    def __str__(self):
+        return f"{self.name} ({self.sku})"
+
+
+def default_stock_location():
+    location, _ = StockLocation.objects.get_or_create(
+        name="Main Chemist",
+        defaults={"is_department": False, "active": True},
+    )
+    return location.pk
+
+
+class StockBatch(models.Model):
+    class Status(models.TextChoices):
+        ACTIVE = "active", "Active"
+        QUARANTINED = "quarantined", "Quarantined"
+        DISPOSED = "disposed", "Disposed"
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="batches")
+    location = models.ForeignKey(
+        "StockLocation",
+        on_delete=models.PROTECT,
+        related_name="batches",
+        default=default_stock_location,
+    )
+    batch_code = models.CharField(max_length=64, blank=True, null=True)
+    quantity_received = models.PositiveIntegerField()
+    quantity_remaining = models.PositiveIntegerField()
+    expiry_date = models.DateField()
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE)
+    buying_price_per_base_unit = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(0)],
+    )
+    received_at = models.DateTimeField(auto_now_add=True)
+    received_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="stock_batches"
+    )
+
+    class Meta:
+        ordering = ["expiry_date", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["product", "batch_code"], name="unique_product_batch_code"
+            )
+        ]
+
+        permissions = [
+            ("manage_inventory", "Can manage inventory batches"),
+            ("view_inventory_alerts", "Can view inventory alerts"),
+        ]
+
+
+class StockLocation(models.Model):
+    name = models.CharField(max_length=120, unique=True, default="Main Chemist")
+    is_department = models.BooleanField(default=False)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+def role_group(role):
+    from django.contrib.auth.models import Group
+
+    return Group.objects.filter(name=f"sueva:{role}").first()
+
+
+class CustomerOrPatient(models.Model):
+    class Kind(models.TextChoices):
+        CUSTOMER = "customer", "Customer / Clinic"
+        PATIENT = "patient", "Patient"
+
+    name = models.CharField(max_length=160)
+    phone = models.CharField(max_length=32, blank=True)
+    kind = models.CharField(max_length=12, choices=Kind.choices, default=Kind.CUSTOMER)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Sale(models.Model):
+    class Mode(models.TextChoices):
+        RETAIL = "retail", "Retail"
+        WHOLESALE = "wholesale", "Wholesale"
+
+    class Status(models.TextChoices):
+        COMPLETED = "completed", "Completed"
+        DRAFT = "draft", "Draft / On hold"
+
+    class PaymentMode(models.TextChoices):
+        CASH = "cash", "Cash"
+        MPESA = "mpesa", "M-Pesa"
+        CREDIT = "credit", "Credit"
+
+    mode = models.CharField(max_length=12, choices=Mode.choices)
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.COMPLETED
+    )
+    payment_mode = models.CharField(
+        max_length=12, choices=PaymentMode.choices, default=PaymentMode.CASH
+    )
+    customer_name = models.CharField(max_length=160, blank=True)
+    customer_phone = models.CharField(max_length=32, blank=True)
+    customer_or_patient = models.ForeignKey(
+        CustomerOrPatient,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sales",
+    )
+    sold_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="sales"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        permissions = [
+            ("view_financial_metrics", "Can view financial profit metrics"),
+        ]
+
+    @property
+    def total(self):
+        return self.items.aggregate(total=Sum("revenue"))["total"] or Decimal("0.00")
+
+    @property
+    def profit(self):
+        revenue = self.items.aggregate(total=Sum("revenue"))["total"] or Decimal("0.00")
+        cost = self.items.aggregate(total=Sum("cost"))["total"] or Decimal("0.00")
+        return revenue - cost
+
+
+class SaleItem(models.Model):
+    sale = models.ForeignKey(Sale, on_delete=models.CASCADE, related_name="items")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="sale_items")
+    product_name = models.CharField(max_length=160)
+    quantity = models.PositiveIntegerField()
+    quantity_base_units = models.PositiveIntegerField()
+    sales_unit = models.CharField(max_length=32)
+    unit_price = models.DecimalField(max_digits=10, decimal_places=2)
+    buying_price_per_base_unit = models.DecimalField(max_digits=10, decimal_places=2)
+    revenue = models.DecimalField(max_digits=12, decimal_places=2)
+    cost = models.DecimalField(max_digits=12, decimal_places=2)
+
+
+class SaleBatchAllocation(models.Model):
+    sale_item = models.ForeignKey(
+        SaleItem, on_delete=models.CASCADE, related_name="batch_allocations"
+    )
+    batch = models.ForeignKey(
+        StockBatch, on_delete=models.PROTECT, related_name="sale_allocations"
+    )
+    quantity_base_units = models.PositiveIntegerField()
+    buying_price_per_base_unit = models.DecimalField(max_digits=10, decimal_places=2)
+
+    @property
+    def cost(self):
+        return self.quantity_base_units * self.buying_price_per_base_unit
+
+
+class AuditLog(models.Model):
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="audit_events"
+    )
+    action = models.CharField(max_length=32)
+    details = models.CharField(max_length=240)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]

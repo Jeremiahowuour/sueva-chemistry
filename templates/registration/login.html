@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Sueva Enterprises{% endblock %}
+{% block content %}
+<section class="login-card w-full max-w-md rounded-2xl bg-white p-8 shadow-xl">
+  <div class="brand-mark large">S</div>
+  <p class="eyebrow">SUEVA ENTERPRISES</p>
+  <h1>Welcome back</h1>
+  <p class="muted">Sign in to your sales or management workspace.</p>
+  <form method="post" class="form-stack">
+    {% csrf_token %}
+    {% if form.non_field_errors %}<div class="form-error">{{ form.non_field_errors }}</div>{% endif %}
+    <label for="{{ form.username.id_for_label }}">Username</label>
+    {{ form.username }}
+    <label for="{{ form.password.id_for_label }}">Password</label>
+    {{ form.password }}
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    <button class="button primary full" type="submit">Sign in</button>
+  </form>
+  <p class="login-foot">Shared inventory · Separate retail &amp; wholesale sales</p>
+</section>
+{% endblock %}

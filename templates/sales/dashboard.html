@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}{{ mode|title }} sales · Sueva Enterprises{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">SALES WORKSPACE</p>
+    <h1>{{ mode|title }} dashboard</h1>
+    <p class="muted">{% if mode == "retail" %}Fast checkout for walk-in customers.{% else %}Clinic orders, packing drafts and wholesale invoices.{% endif %}</p>
+  </div>
+  {% if can_switch %}
+  <nav class="mode-switch" aria-label="Sales mode">
+    <a class="{% if mode == 'retail' %}selected{% endif %}" href="{% url 'sales_mode' mode='retail' %}">Retail</a>
+    <a class="{% if mode == 'wholesale' %}selected{% endif %}" href="{% url 'sales_mode' mode='wholesale' %}">Wholesale</a>
+  </nav>
+  {% endif %}
+</div>
+<div class="workspace-grid">
+  <section class="panel checkout-panel">
+    <div class="panel-head">
+      <div><h2>New {{ mode }} sale</h2><p class="muted">Selling price and eligible units are set for this dashboard.</p></div>
+      <span class="mode-badge {{ mode }}">{{ mode }}</span>
+    </div>
+    <form method="post" action="{% url 'sale_create' mode=mode %}" id="sale-form">
+      {% csrf_token %}
+      {% if mode == "wholesale" %}
+      <div class="customer-fields">
+        <div><label for="customer-name">Clinic / buyer name <span class="required">*</span></label><input id="customer-name" name="customer_name" required placeholder="e.g. Green Valley Clinic"></div>
+        <div><label for="customer-phone">Buyer phone <span class="required">*</span></label><input id="customer-phone" name="customer_phone" type="tel" required placeholder="Buyer contact"></div>
+      </div>
+      {% else %}
+      <div class="field"><label for="customer-name">Customer name <span class="optional">Optional</span></label><input id="customer-name" name="customer_name" placeholder="Walk-in customer"></div>
+      {% endif %}
+      <div class="field payment-field">
+        <label for="payment-mode">Payment method</label>
+        <select id="payment-mode" name="payment_mode">
+          <option value="cash">Cash</option><option value="mpesa">M-Pesa</option>
+          {% if mode == "wholesale" %}<option value="credit">Credit</option>{% endif %}
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table sale-table">
+          <thead><tr><th>Medicine</th><th>Qty ({% if mode == "wholesale" %}packs{% else %}units{% endif %})</th><th>Price</th><th></th></tr></thead>
+          <tbody id="sale-lines">
+            <tr class="sale-row">
+              <td><select name="product_ids" class="product-select" required><option value="">Choose medicine</option>{% for product in products %}<option value="{{ product.id }}" data-price="{{ product.unit_price }}" data-unit="{% if mode == 'wholesale' %}{{ product.pack_unit }}{% else %}{{ product.base_unit }}{% endif %}" data-stock="{% if mode == 'wholesale' %}{{ product.available_wholesale_packs }}{% else %}{{ product.stock_units }}{% endif %}" data-minimum="{{ product.minimum_wholesale_qty }}">{{ product.name }} · {{ product.stock_units }} {{ product.base_unit }} in stock</option>{% endfor %}</select></td>
+              <td><input name="quantities" class="quantity-input" type="number" min="1" value="1" required></td>
+              <td class="price-cell">—</td>
+              <td><button class="remove-row" type="button" aria-label="Remove item" disabled>×</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <button class="text-action" type="button" id="add-line">＋ Add another medicine</button>
+      <div class="checkout-footer">
+        <p class="muted small">Stock is shared between both dashboards and deducted FEFO from unexpired batches.{% if mode == "wholesale" %} Retail reserve stays on the shelf.{% endif %}</p>
+        <div class="checkout-actions">
+          {% if mode == "wholesale" %}<button class="button secondary" type="submit" name="order_status" value="draft">Hold as draft</button>{% endif %}
+          <button class="button primary" type="submit" name="order_status" value="completed">Complete sale <span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+    </form>
+  </section>
+  <aside class="panel stock-panel">
+    <div class="panel-head"><div><h2>Shared inventory</h2><p class="muted">Sellable unexpired stock</p></div><span class="live-dot">Live</span></div>
+    <div class="stock-list">
+      {% for product in products|slice:":7" %}
+      <div class="stock-item"><div><strong>{{ product.name }}</strong><small>{{ product.sku }} · {{ product.stock_packs }} {{ product.pack_unit }}{% if product.stock_units|divisibleby:product.units_per_pack == False %} + loose{% endif %}{% if product.retail_safety_reserve %} · {{ product.retail_safety_reserve }} reserved{% endif %}</small></div><span class="stock-count {% if product.stock_units <= product.reorder_level %}low{% endif %}">{{ product.stock_units }}</span></div>
+      {% empty %}<p class="empty-state">No medicines yet. Ask a manager to receive stock.</p>{% endfor %}
+    </div>
+    {% if can_manage %}<a class="text-action" href="{% url 'management' %}">Open management portal →</a>{% endif %}
+  </aside>
+</div>
+{% if mode == "wholesale" and drafts %}
+<section class="panel recent-panel"><div class="panel-head"><div><h2>Held draft orders</h2><p class="muted">Drafts do not reserve shared stock.</p></div></div>
+  <div class="table-wrap"><table class="data-table"><thead><tr><th>Draft</th><th>Clinic / buyer</th><th>Phone</th><th>Quoted total</th><th></th></tr></thead><tbody>
+    {% for draft in drafts %}<tr><td>#{{ draft.id }}</td><td>{{ draft.customer_name }}</td><td>{{ draft.customer_phone }}</td><td>{{ draft.total|floatformat:2 }}</td><td><form method="post" action="{% url 'draft_complete' sale_id=draft.id %}">{% csrf_token %}<button class="button secondary" type="submit">Complete packing</button></form></td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
+<section class="panel recent-panel">
+  <div class="panel-head"><div><h2>Your recent {{ mode }} sales</h2><p class="muted">Completed transactions handled by you</p></div>{% if can_manage %}<a class="text-action" href="{% url 'sales_report' %}">Sales report →</a>{% endif %}</div>
+  <div class="table-wrap"><table class="data-table"><thead><tr><th>Sale</th><th>Customer</th><th>Items</th><th>Total</th><th>Time</th><th></th></tr></thead><tbody>
+    {% for sale in recent_sales %}<tr><td>#{{ sale.id }}</td><td>{{ sale.customer_name|default:"Walk-in" }}</td><td>{{ sale.item_count }}</td><td>{{ sale.total|floatformat:2 }}</td><td>{{ sale.created_at|date:"H:i" }}</td><td><a href="{% url 'sale_receipt' sale_id=sale.id %}">Receipt</a></td></tr>{% empty %}<tr><td colspan="6" class="empty-state">No completed sales recorded in this mode yet.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const body = document.getElementById("sale-lines");
+  const mode = "{{ mode }}";
+  const updateRow = (row) => {
+    const select = row.querySelector(".product-select");
+    const option = select.options[select.selectedIndex];
+    const price = option.dataset.price;
+    const unit = option.dataset.unit;
+    const stock = option.dataset.stock;
+    const minimum = Number(option.dataset.minimum || 1);
+    row.querySelector(".price-cell").textContent = price ? `${price} / ${unit} · ${stock} available` : "—";
+    const quantity = row.querySelector(".quantity-input");
+    quantity.max = stock || "";
+    quantity.min = mode === "wholesale" && select.value ? minimum : 1;
+    quantity.value = quantity.min;
+  };
+  const bind = (row) => {
+    row.querySelector(".product-select").addEventListener("change", () => updateRow(row));
+    row.querySelector(".remove-row").addEventListener("click", () => {
+      row.remove();
+      body.querySelectorAll(".remove-row").forEach((button) => button.disabled = body.children.length === 1);
+    });
+  };
+  bind(body.querySelector(".sale-row"));
+  document.getElementById("add-line").addEventListener("click", () => {
+    const row = body.querySelector(".sale-row").cloneNode(true);
+    row.querySelector(".product-select").selectedIndex = 0;
+    row.querySelector(".quantity-input").value = 1;
+    row.querySelector(".quantity-input").min = 1;
+    row.querySelector(".quantity-input").removeAttribute("max");
+    row.querySelector(".price-cell").textContent = "—";
+    row.querySelector(".remove-row").disabled = false;
+    body.appendChild(row);
+    body.querySelectorAll(".remove-row").forEach((button) => button.disabled = body.children.length === 1);
+    bind(row);
+  });
+})();
+</script>
+{% endblock %}

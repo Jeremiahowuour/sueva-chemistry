@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Audit history · Sueva Enterprises{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">MANAGEMENT PORTAL</p><h1>Audit history</h1><p class="muted">Recent stock, role and sales actions recorded by Sueva.</p></div><a class="text-action" href="{% url 'management' %}">← Management dashboard</a></div>
+<section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>When</th><th>Staff</th><th>Action</th><th>Details</th></tr></thead><tbody>
+{% for entry in entries %}<tr><td>{{ entry.created_at|date:"d M Y H:i:s" }}</td><td>{{ entry.actor.get_full_name|default:entry.actor.username }}</td><td>{{ entry.action|title }}</td><td>{{ entry.details }}</td></tr>{% empty %}<tr><td colspan="4" class="empty-state">No audit activity recorded yet.</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

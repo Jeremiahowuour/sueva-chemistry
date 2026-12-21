@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}Print sale history · Sueva Enterprises{% endblock %}
+{% block content %}
+<div class="page-heading print-controls"><div><p class="eyebrow">OWNER REPORT</p><h1>Completed sale history</h1><p class="muted">Revenue history · Cost and profit are available in the owner financial report.</p></div><button class="button primary no-print" type="button" onclick="window.print()">Print history</button></div>
+<section class="panel print-panel">{% include "staff/_sales_history_table.html" %}</section>
+{% endblock %}
