@@ -1592,3 +1592,254 @@ textarea:focus {
     display: none !important;
   }
 }
+
+.desktop-nav {
+  width: 100%;
+}
+
+.desktop-nav .account-area {
+  flex: 0 0 auto;
+  margin-left: 10px;
+  padding-left: 12px;
+  border-left: 1px solid #e8eeea;
+}
+
+.desktop-nav .account-copy strong {
+  max-width: 100px;
+}
+
+.mobile-nav-links .account-area {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 12px;
+  margin-top: 6px;
+  padding: 12px 8px 4px;
+  border-top: 1px solid #edf1ee;
+}
+
+.mobile-nav-links .account-identity {
+  flex: 1 1 100%;
+}
+
+.mobile-nav-links .profile-link {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  padding: 6px 8px;
+}
+
+.sales-switches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  max-width: 100%;
+}
+
+.shop-switch {
+  display: flex;
+  max-width: min(60vw, 520px);
+  gap: 5px;
+  overflow-x: auto;
+  padding: 4px;
+  border: 1px solid #e2ebe5;
+  border-radius: 10px;
+  background: #fff;
+  scrollbar-width: thin;
+}
+
+.shop-switch a {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  padding: 7px 11px;
+  border-radius: 7px;
+  color: #60736a;
+  font-size: 11px;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.shop-switch a:hover,
+.shop-switch a.selected {
+  background: #eaf3ed;
+  color: #195c4b;
+}
+
+.shop-card-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 16px;
+}
+
+.shop-management-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.shop-management-card.is-inactive {
+  background: #fbfcfb;
+}
+
+.shop-card-heading,
+.shop-card-heading > div {
+  display: flex;
+  align-items: center;
+}
+
+.shop-card-heading {
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.shop-card-heading > div {
+  min-width: 0;
+  gap: 10px;
+}
+
+.shop-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  place-items: center;
+  border-radius: 12px;
+  background: #edf5f0;
+  color: #276b4f;
+  font-size: 22px;
+}
+
+.shop-card-heading h2 {
+  margin: 0 0 7px;
+  overflow-wrap: anywhere;
+  color: #203a33;
+  font-size: 15px;
+}
+
+.shop-usage {
+  color: #84928b;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.shop-address,
+.shop-phone {
+  margin: 0;
+  color: #74837b;
+  font-size: 12px;
+}
+
+.shop-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 12px 0;
+  border-block: 1px solid #edf1ee;
+  color: #73847c;
+  font-size: 11px;
+}
+
+.shop-metrics strong {
+  color: #244b3a;
+}
+
+.shop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: auto;
+}
+
+.shop-actions .button {
+  flex: 1 1 auto;
+}
+
+.shop-actions form {
+  flex: 1 1 auto;
+}
+
+.shop-actions form .button {
+  width: 100%;
+}
+
+.shop-card-grid .empty-state {
+  grid-column: 1 / -1;
+}
+
+.field ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 14px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid #e5ece7;
+  border-radius: 9px;
+  background: #fbfcfb;
+  list-style: none;
+}
+
+.field ul label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.field input[type="checkbox"] {
+  width: 16px;
+  min-height: 16px;
+  flex: 0 0 16px;
+  accent-color: #195c4b;
+}
+
+.shops-card {
+  border-top: 3px solid #6c9a7a;
+}
+
+@media (max-width: 1100px) {
+  .shop-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .sales-switches {
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .shop-switch {
+    max-width: 100%;
+  }
+
+  .shop-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .field ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 420px) {
+  .sales-switches {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .sales-switches .mode-switch {
+    width: 100%;
+  }
+
+  .sales-switches .mode-switch a {
+    flex: 1 1 0;
+    text-align: center;
+  }
+}

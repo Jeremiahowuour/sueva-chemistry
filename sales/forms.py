@@ -1,9 +1,9 @@
 from django import forms
 from django.contrib.auth import get_user_model
-from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.db.models import Q
 
-from .models import Product, StockBatch, StockLocation, UserProfile
+from .models import Product, Shop, StockBatch, StockLocation, UserProfile
 
 User = get_user_model()
 
@@ -62,6 +62,10 @@ class ProductForm(forms.ModelForm):
 
 class StockInForm(forms.Form):
     product = forms.ChoiceField(label="Medicine")
+    shop = forms.ModelChoiceField(
+        queryset=Shop.objects.filter(is_active=True),
+        label="Shop",
+    )
     location = forms.ModelChoiceField(
         queryset=StockLocation.objects.filter(active=True),
         initial=1,
@@ -77,12 +81,16 @@ class StockInForm(forms.Form):
         label="Buying price per base unit",
     )
 
-    def __init__(self, *args, owner=False, **kwargs):
+    def __init__(self, *args, owner=False, shops=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["product"].choices = [("", "Choose medicine")] + list(
             Product.objects.filter(active=True).values_list("pk", "name")
         )
         self.fields["location"].queryset = StockLocation.objects.filter(active=True)
+        if shops is not None:
+            self.fields["shop"].queryset = shops
+            if shops.count() == 1:
+                self.fields["shop"].initial = shops.first()
         default_location = StockLocation.objects.filter(
             name="Main Chemist", active=True
         ).values_list("pk", flat=True).first()
@@ -101,6 +109,7 @@ class StockInForm(forms.Form):
         batch_code = self.cleaned_data["batch_code"].strip()
         if batch_code and StockBatch.objects.filter(
             product_id=self.cleaned_data.get("product"),
+            shop=self.cleaned_data.get("shop"),
             batch_code=batch_code,
         ).exists():
             raise forms.ValidationError(
@@ -117,6 +126,7 @@ class StockInForm(forms.Form):
             )
         batch = StockBatch(
             product_id=product_id,
+            shop=self.cleaned_data["shop"],
             location=self.cleaned_data["location"],
             batch_code=self.cleaned_data["batch_code"],
             quantity_received=self.cleaned_data["quantity_received"],
@@ -133,6 +143,12 @@ class StaffForm(UserCreationForm):
     role = forms.ChoiceField(choices=UserProfile.Role.choices)
     first_name = forms.CharField(max_length=150)
     last_name = forms.CharField(max_length=150, required=False)
+    shops = forms.ModelMultipleChoiceField(
+        queryset=Shop.objects.filter(is_active=True),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        label="Assigned shops",
+    )
 
     class Meta(UserCreationForm.Meta):
         model = User
@@ -141,6 +157,28 @@ class StaffForm(UserCreationForm):
     def __init__(self, *args, is_owner=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["role"].choices = staff_role_choices(is_owner)
+        self.fields["shops"].queryset = Shop.objects.filter(is_active=True)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if (
+            cleaned_data.get("role") != UserProfile.Role.OWNER
+            and not cleaned_data.get("shops")
+        ):
+            self.add_error("shops", "Assign this staff member to at least one active shop.")
+        return cleaned_data
+
+    def save(self, commit=True):
+        user = super().save(commit=commit)
+        if commit:
+            profile, _ = UserProfile.objects.get_or_create(
+                user=user,
+                defaults={"role": self.cleaned_data["role"]},
+            )
+            profile.role = self.cleaned_data["role"]
+            profile.save(update_fields=["role"])
+            profile.shops.set(self.cleaned_data.get("shops", []))
+        return user
 
 
 class StaffRoleForm(forms.Form):
@@ -158,6 +196,12 @@ class StaffEditForm(forms.Form):
     email = forms.EmailField(required=False)
     role = forms.ChoiceField()
     is_active = forms.BooleanField(required=False, label="Account can sign in")
+    shops = forms.ModelMultipleChoiceField(
+        queryset=Shop.objects.filter(is_active=True),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        label="Assigned shops",
+    )
 
     def __init__(self, *args, staff_user, is_owner=True, **kwargs):
         self.staff_user = staff_user
@@ -174,10 +218,16 @@ class StaffEditForm(forms.Form):
                     "role",
                     UserProfile.Role.RETAIL_CASHIER,
                 ),
+                "shops": (
+                    staff_user.profile.shops.filter(is_active=True)
+                    if hasattr(staff_user, "profile")
+                    else Shop.objects.none()
+                ),
             }
         )
         super().__init__(*args, initial=initial, **kwargs)
         self.fields["role"].choices = staff_role_choices(is_owner)
+        self.fields["shops"].queryset = Shop.objects.filter(is_active=True)
 
     def clean_username(self):
         username = self.cleaned_data["username"]
@@ -192,6 +242,15 @@ class StaffEditForm(forms.Form):
                 "Superuser accounts must retain the Owner role. Remove superuser access first."
             )
         return role
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if (
+            cleaned_data.get("role") != UserProfile.Role.OWNER
+            and not cleaned_data.get("shops")
+        ):
+            self.add_error("shops", "Assign this staff member to at least one active shop.")
+        return cleaned_data
 
     def save(self):
         user = self.staff_user
@@ -216,6 +275,7 @@ class StaffEditForm(forms.Form):
         if profile.role != self.cleaned_data["role"]:
             profile.role = self.cleaned_data["role"]
             profile.save(update_fields=["role"])
+        profile.shops.set(self.cleaned_data.get("shops", []))
         return user
 
 
@@ -225,10 +285,43 @@ class StaffProfileForm(forms.ModelForm):
         fields = ["username", "first_name", "last_name", "email"]
 
 
+class StaffAuthenticationForm(AuthenticationForm):
+    def clean(self):
+        try:
+            cleaned_data = super().clean()
+        except forms.ValidationError:
+            username = self.cleaned_data.get("username", "")
+            user = User.objects.filter(username__iexact=username).first()
+            if user is not None and not user.is_active:
+                raise forms.ValidationError(
+                    "This staff account is inactive. Please contact the owner."
+                )
+            raise
+
+        user = self.get_user()
+        if user is not None:
+            try:
+                profile = user.profile
+            except UserProfile.DoesNotExist:
+                profile = None
+            if (
+                profile is not None
+                and profile.role != UserProfile.Role.OWNER
+                and not profile.shops.filter(is_active=True).exists()
+            ):
+                raise forms.ValidationError(
+                    "No active shop is assigned to this account. Please contact the owner."
+                )
+        return cleaned_data
+
+
 class StockBatchEditForm(forms.ModelForm):
+    shop = forms.ModelChoiceField(queryset=Shop.objects.filter(is_active=True))
+
     class Meta:
         model = StockBatch
         fields = [
+            "shop",
             "batch_code",
             "location",
             "quantity_remaining",
@@ -244,10 +337,15 @@ class StockBatchEditForm(forms.ModelForm):
             ),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["shop"].queryset = Shop.objects.filter(is_active=True)
+
     def clean_batch_code(self):
         batch_code = (self.cleaned_data.get("batch_code") or "").strip() or None
         if batch_code and StockBatch.objects.filter(
             product=self.instance.product,
+            shop=self.cleaned_data.get("shop"),
             batch_code=batch_code,
         ).exclude(pk=self.instance.pk).exists():
             raise forms.ValidationError(
@@ -262,3 +360,29 @@ class StockBatchEditForm(forms.ModelForm):
                 "Remaining quantity cannot be greater than the quantity received."
             )
         return quantity
+
+
+class ShopForm(forms.ModelForm):
+    class Meta:
+        model = Shop
+        fields = ["name", "address", "phone", "is_active"]
+
+    def clean_name(self):
+        name = self.cleaned_data["name"]
+        if (
+            self.instance.pk
+            and self.instance.name == "Main Chemist"
+            and name != "Main Chemist"
+        ):
+            raise forms.ValidationError(
+                "The default Main Chemist shop name cannot be changed."
+            )
+        return name
+
+    def clean_is_active(self):
+        is_active = self.cleaned_data["is_active"]
+        if self.instance.pk and self.instance.name == "Main Chemist" and not is_active:
+            raise forms.ValidationError(
+                "The Main Chemist shop must stay active as the default location."
+            )
+        return is_active

@@ -7,6 +7,29 @@ from django.db.models import Q, Sum
 from django.utils import timezone
 
 
+class Shop(models.Model):
+    name = models.CharField(max_length=120, unique=True)
+    address = models.CharField(max_length=240, blank=True)
+    phone = models.CharField(max_length=32, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+def default_shop():
+    shop, _ = Shop.objects.get_or_create(
+        name="Main Chemist",
+        defaults={"is_active": True},
+    )
+    return shop.pk
+
+
 class UserProfile(models.Model):
     class Role(models.TextChoices):
         OWNER = "owner", "Owner / Director"
@@ -25,6 +48,7 @@ class UserProfile(models.Model):
     role = models.CharField(
         max_length=24, choices=Role.choices, default=Role.RETAIL_CASHIER
     )
+    shops = models.ManyToManyField(Shop, blank=True, related_name="staff_profiles")
 
     @property
     def can_manage(self):
@@ -135,6 +159,12 @@ class StockBatch(models.Model):
         DISPOSED = "disposed", "Disposed"
 
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="batches")
+    shop = models.ForeignKey(
+        Shop,
+        on_delete=models.PROTECT,
+        related_name="stock_batches",
+        default=default_shop,
+    )
     location = models.ForeignKey(
         "StockLocation",
         on_delete=models.PROTECT,
@@ -161,7 +191,8 @@ class StockBatch(models.Model):
         ordering = ["expiry_date", "id"]
         constraints = [
             models.UniqueConstraint(
-                fields=["product", "batch_code"], name="unique_product_batch_code"
+                fields=["shop", "product", "batch_code"],
+                name="unique_shop_product_batch_code",
             )
         ]
 
@@ -229,6 +260,12 @@ class Sale(models.Model):
     )
     customer_name = models.CharField(max_length=160, blank=True)
     customer_phone = models.CharField(max_length=32, blank=True)
+    shop = models.ForeignKey(
+        Shop,
+        on_delete=models.PROTECT,
+        related_name="sales",
+        default=default_shop,
+    )
     customer_or_patient = models.ForeignKey(
         CustomerOrPatient,
         on_delete=models.SET_NULL,

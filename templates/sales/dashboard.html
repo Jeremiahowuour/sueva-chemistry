@@ -5,14 +5,17 @@
   <div>
     <p class="eyebrow">SALES WORKSPACE</p>
     <h1>{{ mode|title }} dashboard</h1>
-    <p class="muted">{% if mode == "retail" %}Fast checkout for walk-in customers.{% else %}Clinic orders, packing drafts and wholesale invoices.{% endif %}</p>
+    <p class="muted">{% if mode == "retail" %}Fast checkout for walk-in customers.{% else %}Clinic orders, packing drafts and wholesale invoices.{% endif %} · <strong>{{ shop.name }}</strong></p>
   </div>
-  {% if can_switch %}
-  <nav class="mode-switch" aria-label="Sales mode">
-    <a class="{% if mode == 'retail' %}selected{% endif %}" href="{% url 'sales_mode' mode='retail' %}">Retail</a>
-    <a class="{% if mode == 'wholesale' %}selected{% endif %}" href="{% url 'sales_mode' mode='wholesale' %}">Wholesale</a>
-  </nav>
-  {% endif %}
+  <div class="sales-switches">
+    {% if can_switch %}<nav class="mode-switch" aria-label="Sales mode">
+      <a class="{% if mode == 'retail' %}selected{% endif %}" href="{% url 'shop_sales_mode' shop_id=shop.id mode='retail' %}">Retail</a>
+      <a class="{% if mode == 'wholesale' %}selected{% endif %}" href="{% url 'shop_sales_mode' shop_id=shop.id mode='wholesale' %}">Wholesale</a>
+    </nav>{% endif %}
+    {% if shops|length > 1 %}<nav class="shop-switch" aria-label="Choose shop">
+      {% for available_shop in shops %}<a class="{% if available_shop.id == shop.id %}selected{% endif %}" href="{% url 'shop_sales_mode' shop_id=available_shop.id mode=mode %}">{{ available_shop.name }}</a>{% endfor %}
+    </nav>{% endif %}
+  </div>
 </div>
 <div class="workspace-grid">
   <section class="panel checkout-panel">
@@ -20,7 +23,7 @@
       <div><h2>New {{ mode }} sale</h2><p class="muted">Selling price and eligible units are set for this dashboard.</p></div>
       <span class="mode-badge {{ mode }}">{{ mode }}</span>
     </div>
-    <form method="post" action="{% url 'sale_create' mode=mode %}" id="sale-form">
+    <form method="post" action="{% url 'shop_sale_create' shop_id=shop.id mode=mode %}" id="sale-form">
       {% csrf_token %}
       {% if mode == "wholesale" %}
       <div class="customer-fields">
@@ -61,7 +64,7 @@
     </form>
   </section>
   <aside class="panel stock-panel">
-    <div class="panel-head"><div><h2>Shared inventory</h2><p class="muted">Sellable unexpired stock</p></div><span class="live-dot">Live</span></div>
+    <div class="panel-head"><div><h2>{{ shop.name }} inventory</h2><p class="muted">Sellable unexpired stock at this shop</p></div><span class="live-dot">Live</span></div>
     <div class="stock-list">
       {% for product in products|slice:":7" %}
       <div class="stock-item"><div><strong>{{ product.name }}</strong><small>{{ product.sku }} · {{ product.stock_packs }} {{ product.pack_unit }}{% if product.stock_units|divisibleby:product.units_per_pack == False %} + loose{% endif %}{% if product.retail_safety_reserve %} · {{ product.retail_safety_reserve }} reserved{% endif %}</small></div><span class="stock-count {% if product.stock_units <= product.reorder_level %}low{% endif %}">{{ product.stock_units }}</span></div>

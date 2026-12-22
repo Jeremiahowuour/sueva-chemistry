@@ -39,6 +39,7 @@ Role profiles are synchronized to Django Groups (`sueva:<role>`) and model permi
 - Staff have shared read-only stock, expiry/low-stock alerts, and completed sales history at `/staff/overview/` and `/staff/sales-history/`. Only Owners can use the history print view; inventory cost and profit are excluded from shared pages.
 - Every staff account has a profile and password page at `/accounts/profile/` and `/accounts/password/`. Owners can create, edit, deactivate, or delete staff and manage product and batch records from the Management Portal.
 - Batch numbers are optional. Products created by an Owner return to the medicine list; stock received by an Owner returns to the stock batch list.
+- Owners can create, edit, and deactivate/delete physical shops from **Management → Shops**. Stock and sales are scoped to a shop; Owners can sell at any active shop, while staff can only use shops assigned to their profile. Existing records remain with the default **Main Chemist** shop.
 
 ## Database upgrade
 
@@ -48,6 +49,7 @@ The checked-in migrations are additive and preserve existing rows:
 - `0003` enforces a positive wholesale minimum.
 - `0004` makes stock batch numbers optional without changing existing batch identifiers.
 - `0005` creates profiles for existing accounts that do not yet have one, assigning existing superusers to Owner and other accounts to Retail Cashier.
+- `0006` adds physical shops and shop assignments, placing existing stock and sales in **Main Chemist** and assigning existing staff there.
 
 On an existing database, back it up and run:
 

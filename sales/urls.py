@@ -18,6 +18,12 @@ urlpatterns = [
     path("staff/stats.json", views.staff_shared_stats, name="staff_shared_stats"),
     path("staff/available-stock/", views.shared_stock_list, name="shared_stock_list"),
     path("staff/sales-history/", views.staff_sale_history, name="staff_sale_history"),
+    path("sales/shops/<int:shop_id>/<str:mode>/", views.sales_mode, name="shop_sales_mode"),
+    path(
+        "sales/shops/<int:shop_id>/<str:mode>/checkout/",
+        views.sale_create,
+        name="shop_sale_create",
+    ),
     path("sales/", views.sales_home, name="sales_home"),
     path("sales/<str:mode>/", views.sales_mode, name="sales_mode"),
     path("sales/<str:mode>/checkout/", views.sale_create, name="sale_create"),
@@ -28,6 +34,10 @@ urlpatterns = [
     ),
     path("sales/receipt/<int:sale_id>/", views.sale_receipt, name="sale_receipt"),
     path("admin-portal/", views.management, name="management"),
+    path("admin-portal/shops/", views.shop_list, name="shops"),
+    path("admin-portal/shops/new/", views.shop_create, name="shop_create"),
+    path("admin-portal/shops/<int:shop_id>/edit/", views.shop_edit, name="shop_edit"),
+    path("admin-portal/shops/<int:shop_id>/delete/", views.shop_delete, name="shop_delete"),
     path("admin-portal/stats.json", views.management_stats, name="management_stats"),
     path(
         "admin-portal/alerts/<str:alert_type>/",
@@ -69,6 +79,11 @@ urlpatterns = [
         "admin-portal/staff/<int:user_id>/edit/",
         views.staff_edit,
         name="staff_edit",
+    ),
+    path(
+        "admin-portal/staff/<int:user_id>/password/",
+        views.staff_password_reset,
+        name="staff_password_reset",
     ),
     path(
         "admin-portal/staff/<int:user_id>/delete/",

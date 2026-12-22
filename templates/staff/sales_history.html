@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Sale history · Sueva Enterprises{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">SHARED SALES HISTORY</p><h1>Completed sales</h1><p class="muted">Read-only history shared with staff. Cost and profit details are not shown.</p></div>{% if is_owner %}<a class="button primary" href="{% url 'owner_print_sales_history' %}">Print sale history</a>{% endif %}</div>
+<div class="page-heading"><div><p class="eyebrow">SHARED SALES HISTORY</p><h1>Completed sales</h1><p class="muted">Read-only history for your assigned shops. Cost and profit details are not shown.</p></div>{% if is_owner %}<a class="button primary" href="{% url 'owner_print_sales_history' %}">Print sale history</a>{% endif %}</div>
 <section class="panel {% if not is_owner %}no-print-history{% endif %}">{% include "staff/_sales_history_table.html" %}</section>
 {% endblock %}

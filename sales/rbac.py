@@ -4,13 +4,13 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models.signals import post_migrate, post_save
 from django.dispatch import receiver
 
-from .models import UserProfile
+from .models import Shop, UserProfile
 
 
 @receiver(post_save, sender=get_user_model(), dispatch_uid="sales.ensure_user_profile")
 def ensure_user_profile(sender, instance, created, **kwargs):
     if created or instance.is_superuser:
-        UserProfile.objects.get_or_create(
+        profile, profile_created = UserProfile.objects.get_or_create(
             user=instance,
             defaults={
                 "role": (
@@ -20,6 +20,12 @@ def ensure_user_profile(sender, instance, created, **kwargs):
                 )
             },
         )
+        if profile_created and not instance.is_superuser:
+            shop, _ = Shop.objects.get_or_create(
+                name="Main Chemist",
+                defaults={"is_active": True},
+            )
+            profile.shops.add(shop)
 
 
 ROLE_PERMISSIONS = {

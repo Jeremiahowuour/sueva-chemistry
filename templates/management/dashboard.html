@@ -2,9 +2,9 @@
 {% block title %}Management portal · Sueva Enterprises{% endblock %}
 {% block content %}
 <div class="page-heading">
-  <div><p class="eyebrow">{% if is_owner %}OWNER PORTAL{% else %}MANAGEMENT PORTAL{% endif %}</p><h1>Business overview</h1><p class="muted">Shared inventory and live alerts · {{ today|date:"d M Y" }}</p></div>
+  <div><p class="eyebrow">{% if is_owner %}OWNER PORTAL{% else %}MANAGEMENT PORTAL{% endif %}</p><h1>Business overview</h1><p class="muted">{% if is_owner %}Company-wide performance across all active shops{% else %}Your assigned shops · live inventory and alerts{% endif %} · {{ today|date:"d M Y" }}</p></div>
   <nav class="management-actions">
-    {% if is_owner %}<a class="button secondary" href="{% url 'products' %}">Medicines &amp; pricing</a><a class="button primary" href="{% url 'sales_mode' mode='retail' %}">Open retail sales →</a>{% else %}<a class="button secondary" href="{% url 'stock_in' %}">＋ Receive stock</a>{% endif %}
+    {% if is_owner %}<a class="button secondary" href="{% url 'shops' %}">Manage shops</a><a class="button secondary" href="{% url 'products' %}">Medicines &amp; pricing</a><a class="button primary" href="{% url 'sales_mode' mode='retail' %}">Open retail sales →</a>{% else %}<a class="button secondary" href="{% url 'stock_in' %}">＋ Receive stock</a>{% endif %}
   </nav>
 </div>
 <section class="metric-grid alert-grid" data-stats-url="{% url 'management_stats' %}">
@@ -15,6 +15,7 @@
   <a class="metric-card alert-card alert-yellow" href="{% url 'inventory_alert' alert_type='expiring-30-90' %}"><span class="metric-label">Expiring in 30–90 days</span><strong data-stat="expiring_30_90_batches">{{ stats.expiring_30_90_batches }}</strong><small>Early supplier exchange warning</small></a>
   <a class="metric-card alert-card" href="{% url 'inventory_alert' alert_type='low-stock' %}"><span class="metric-label">Low stock / reorder</span><strong data-stat="low_stock_products">{{ stats.low_stock_products }}</strong><small>Products at or below reorder level</small></a>
   {% if is_owner %}
+  <a class="metric-card alert-card shops-card" href="{% url 'shops' %}"><span class="metric-label">Active shops</span><strong data-stat="shop_count">{{ shop_count }}</strong><small>Manage locations and shop access →</small></a>
   <a class="metric-card alert-card owner-profit retail-accent" href="{% url 'inventory_alert' alert_type='profit-today' %}"><span class="metric-label">Today's net profit</span><strong><span data-financial="today_profit">{{ stats.today_financials.profit|floatformat:2 }}</span></strong><small>Revenue <span data-financial="today_revenue">{{ stats.today_financials.revenue|floatformat:2 }}</span> · Retail / wholesale breakdown</small></a>
   <a class="metric-card alert-card owner-profit wholesale-accent" href="{% url 'inventory_alert' alert_type='profit-month' %}"><span class="metric-label">This month's net profit</span><strong><span data-financial="month_profit">{{ stats.month_financials.profit|floatformat:2 }}</span></strong><small>Revenue <span data-financial="month_revenue">{{ stats.month_financials.revenue|floatformat:2 }}</span> · Calendar month to date</small></a>
   {% endif %}
@@ -23,12 +24,12 @@
   <section class="panel">
     <div class="panel-head"><div><h2>Inventory watch</h2><p class="muted">Batch alerts for the shared pool</p></div>{% if is_owner or request.user.profile.role == "manager" %}<a class="text-action" href="{% url 'stock_in' %}">＋ Receive stock</a>{% endif %}</div>
     <h3 class="subheading">Reorder list</h3>
-    <div class="table-wrap"><table class="data-table"><thead><tr><th>Medicine</th><th>Available</th><th>Reorder at</th></tr></thead><tbody>
-      {% for product in low_stock %}<tr><td>{{ product.name }}</td><td><span class="stock-count low">{{ product.stock_units }} {{ product.base_unit }}</span></td><td>{{ product.reorder_level }}</td></tr>{% empty %}<tr><td colspan="3" class="empty-state">No products below their reorder level.</td></tr>{% endfor %}
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Shop</th><th>Medicine</th><th>Available</th><th>Reorder at</th></tr></thead><tbody>
+      {% for product in low_stock %}<tr><td>{{ product.shop_name }}</td><td>{{ product.name }}</td><td><span class="stock-count low">{{ product.stock_units }} {{ product.base_unit }}</span></td><td>{{ product.reorder_level }}</td></tr>{% empty %}<tr><td colspan="4" class="empty-state">No products below their reorder level.</td></tr>{% endfor %}
     </tbody></table></div>
     <h3 class="subheading spaced">Expiry warnings · next 90 days</h3>
-    <div class="table-wrap"><table class="data-table"><thead><tr><th>Medicine / batch</th><th>Quantity</th><th>Expiry</th><th>Warning</th></tr></thead><tbody>
-      {% for warning in expiring_soon %}<tr><td>{{ warning.product__name }}<small class="block muted">{{ warning.batch_code }}</small></td><td>{{ warning.quantity_remaining }} {{ warning.product__base_unit }}</td><td>{{ warning.expiry_date|date:"d M Y" }}</td><td>{% if warning.within_30_days %}<span class="status danger">Within 30 days</span>{% else %}<span class="status warning">Within 90 days</span>{% endif %}</td></tr>{% empty %}<tr><td colspan="4" class="empty-state">No active batches expiring in the next 90 days.</td></tr>{% endfor %}
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Shop</th><th>Medicine / batch</th><th>Quantity</th><th>Expiry</th><th>Warning</th></tr></thead><tbody>
+      {% for warning in expiring_soon %}<tr><td>{{ warning.shop__name }}</td><td>{{ warning.product__name }}<small class="block muted">{{ warning.batch_code|default:"No batch number" }}</small></td><td>{{ warning.quantity_remaining }} {{ warning.product__base_unit }}</td><td>{{ warning.expiry_date|date:"d M Y" }}</td><td>{% if warning.within_30_days %}<span class="status danger">Within 30 days</span>{% else %}<span class="status warning">Within 90 days</span>{% endif %}</td></tr>{% empty %}<tr><td colspan="5" class="empty-state">No active batches expiring in the next 90 days.</td></tr>{% endfor %}
     </tbody></table></div>
   </section>
   <aside class="panel">
@@ -37,6 +38,7 @@
       <a href="{% url 'inventory_alert' alert_type='available-stock' %}"><span class="quick-icon">▦</span><span><strong>Available stock</strong><small>Batch details and locations</small></span><b>→</b></a>
       <a href="{% url 'stock_in' %}"><span class="quick-icon">＋</span><span><strong>Receive stock</strong><small>Add a batch to shared inventory</small></span><b>→</b></a>
       {% if is_owner %}
+      <a href="{% url 'shops' %}"><span class="quick-icon">⌂</span><span><strong>Shops &amp; departments</strong><small>Add, update or deactivate a physical shop</small></span><b>→</b></a>
       <a href="{% url 'products' %}"><span class="quick-icon">↗</span><span><strong>Medicines &amp; pricing</strong><small>Buying, retail and wholesale prices</small></span><b>→</b></a>
       <a href="{% url 'staff' %}"><span class="quick-icon">♙</span><span><strong>Staff &amp; roles</strong><small>Assign least-privilege access</small></span><b>→</b></a>
       <a href="{% url 'sales_report' %}"><span class="quick-icon">▤</span><span><strong>Sales &amp; profit report</strong><small>Owner financial breakdown</small></span><b>→</b></a>

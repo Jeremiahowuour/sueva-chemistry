@@ -13,6 +13,7 @@ from .models import (
     SaleBatchAllocation,
     StockBatch,
     StockLocation,
+    Shop,
     UserProfile,
 )
 from .services import complete_draft_sale, create_sale
@@ -198,7 +199,10 @@ class SalesWorkflowTests(TestCase):
 
     def test_retail_cashier_is_redirected_to_retail_and_denied_wholesale(self):
         self.client.force_login(self.user)
-        self.assertEqual(self.client.get("/sales/").url, "/sales/retail/")
+        self.assertEqual(
+            self.client.get("/sales/").url,
+            f"/sales/shops/{self.batch.shop_id}/retail/",
+        )
         self.assertEqual(self.client.get("/sales/wholesale/").status_code, 403)
 
     def test_retail_context_and_receipt_never_include_cost_fields(self):
@@ -226,7 +230,10 @@ class SalesWorkflowTests(TestCase):
         self.profile.role = UserProfile.Role.WHOLESALE_CLERK
         self.profile.save()
         self.client.force_login(self.user)
-        self.assertEqual(self.client.get("/sales/").url, "/sales/wholesale/")
+        self.assertEqual(
+            self.client.get("/sales/").url,
+            f"/sales/shops/{self.batch.shop_id}/wholesale/",
+        )
         self.assertEqual(self.client.get("/sales/retail/").status_code, 403)
 
     def test_wholesale_dashboard_exposes_only_wholesale_price_and_pack_quantity(self):
@@ -373,6 +380,7 @@ class SalesWorkflowTests(TestCase):
         profile = cashier.profile
         profile.role = UserProfile.Role.RETAIL_CASHIER
         profile.save()
+        profile.shops.add(self.batch.shop)
         self.client.force_login(cashier)
 
         self.assertEqual(self.client.get("/sales/retail/").status_code, 200)
@@ -529,6 +537,7 @@ class SalesWorkflowTests(TestCase):
                 "first_name": "New",
                 "last_name": "Cashier",
                 "role": UserProfile.Role.RETAIL_CASHIER,
+                "shops": [self.batch.shop_id],
                 "password1": "a-strong-staff-password",
                 "password2": "a-strong-staff-password",
             },
@@ -592,6 +601,7 @@ class SalesWorkflowTests(TestCase):
             "/admin-portal/stock-in/",
             {
                 "product": self.product.pk,
+                "shop": self.batch.shop_id,
                 "location": location.pk,
                 "batch_code": "",
                 "quantity_received": 20,
@@ -603,3 +613,185 @@ class SalesWorkflowTests(TestCase):
         self.assertTrue(
             StockBatch.objects.filter(product=self.product, batch_code__isnull=True).exists()
         )
+
+    def test_shop_stock_and_sales_are_isolated_and_owner_can_switch_shops(self):
+        second_shop = Shop.objects.create(name="Outpatient Counter")
+        second_batch = StockBatch.objects.create(
+            product=self.product,
+            shop=second_shop,
+            batch_code="B-001",
+            quantity_received=50,
+            quantity_remaining=50,
+            expiry_date=timezone.localdate() + timedelta(days=120),
+            buying_price_per_base_unit=Decimal("0.12"),
+            received_by=self.user,
+        )
+        owner = get_user_model().objects.create_superuser(
+            username="multi-shop-owner",
+            password="test-password",
+            email="owner@example.com",
+        )
+        self.client.force_login(owner)
+
+        main_dashboard = self.client.get(
+            f"/sales/shops/{self.batch.shop_id}/retail/"
+        )
+        second_dashboard = self.client.get(
+            f"/sales/shops/{second_shop.pk}/retail/"
+        )
+        sale_response = self.client.post(
+            f"/sales/shops/{second_shop.pk}/retail/checkout/",
+            {
+                "product_ids": [self.product.pk],
+                "quantities": [5],
+                "payment_mode": Sale.PaymentMode.CASH,
+                "order_status": Sale.Status.COMPLETED,
+            },
+        )
+
+        self.batch.refresh_from_db()
+        second_batch.refresh_from_db()
+        self.assertEqual(main_dashboard.context["products"][0]["stock_units"], 1000)
+        self.assertEqual(second_dashboard.context["products"][0]["stock_units"], 50)
+        self.assertEqual(sale_response.status_code, 302)
+        self.assertEqual(self.batch.quantity_remaining, 1000)
+        self.assertEqual(second_batch.quantity_remaining, 45)
+        self.assertEqual(Sale.objects.get(shop=second_shop).items.get().quantity, 5)
+
+    def test_staff_is_limited_to_assigned_shops_and_sees_shop_scoped_stock(self):
+        second_shop = Shop.objects.create(name="Ward Pharmacy")
+        StockBatch.objects.create(
+            product=self.product,
+            shop=second_shop,
+            batch_code="WARD-01",
+            quantity_received=7,
+            quantity_remaining=7,
+            expiry_date=timezone.localdate() + timedelta(days=90),
+            received_by=self.user,
+        )
+        self.profile.role = UserProfile.Role.DUAL_SALES
+        self.profile.save()
+        self.profile.shops.set([second_shop])
+        self.client.force_login(self.user)
+
+        assigned_dashboard = self.client.get(
+            f"/sales/shops/{second_shop.pk}/retail/"
+        )
+        wrong_shop_dashboard = self.client.get(
+            f"/sales/shops/{self.batch.shop_id}/retail/"
+        )
+        shared_stock = self.client.get("/staff/available-stock/")
+
+        self.assertEqual(assigned_dashboard.status_code, 200)
+        self.assertEqual(
+            assigned_dashboard.context["products"][0]["stock_units"], 7
+        )
+        self.assertEqual(wrong_shop_dashboard.status_code, 403)
+        self.assertContains(shared_stock, "Ward Pharmacy")
+        self.assertNotContains(shared_stock, "B-001")
+
+    def test_owner_shop_management_cards_and_archive_preserve_history(self):
+        owner = get_user_model().objects.create_superuser(
+            username="shop-owner",
+            password="test-password",
+            email="owner@example.com",
+        )
+        second_shop = Shop.objects.create(name="Theatre Dispensary")
+        StockBatch.objects.create(
+            product=self.product,
+            shop=second_shop,
+            batch_code="THEATRE-1",
+            quantity_received=10,
+            quantity_remaining=10,
+            expiry_date=timezone.localdate() + timedelta(days=90),
+            received_by=owner,
+        )
+        self.client.force_login(owner)
+
+        dashboard = self.client.get("/admin-portal/")
+        shop_page = self.client.get("/admin-portal/shops/")
+        delete_response = self.client.post(
+            f"/admin-portal/shops/{second_shop.pk}/delete/"
+        )
+        second_shop.refresh_from_db()
+
+        self.assertContains(dashboard, "Active shops")
+        self.assertContains(dashboard, "2", html=False)
+        self.assertEqual(shop_page.status_code, 200)
+        self.assertContains(shop_page, "Theatre Dispensary")
+        self.assertEqual(delete_response.status_code, 302)
+        self.assertFalse(second_shop.is_active)
+        self.assertTrue(second_shop.stock_batches.exists())
+
+    def test_owner_cannot_rename_default_shop(self):
+        owner = get_user_model().objects.create_superuser(
+            username="default-shop-owner",
+            password="test-password",
+            email="owner@example.com",
+        )
+        self.client.force_login(owner)
+
+        response = self.client.post(
+            f"/admin-portal/shops/{self.batch.shop_id}/edit/",
+            {
+                "name": "Renamed Chemist",
+                "address": "",
+                "phone": "",
+                "is_active": "on",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.batch.shop.refresh_from_db()
+        self.assertEqual(self.batch.shop.name, "Main Chemist")
+        self.assertContains(response, "default Main Chemist shop name cannot be changed")
+
+    def test_owner_can_change_own_password_and_reset_staff_password_without_old_password(self):
+        owner = get_user_model().objects.create_superuser(
+            username="password-owner",
+            password="test-password",
+            email="owner@example.com",
+        )
+        self.client.force_login(owner)
+
+        own_password_response = self.client.post(
+            "/accounts/password/",
+            {
+                "new_password1": "Cobalt-Distance-94-Mango-River",
+                "new_password2": "Cobalt-Distance-94-Mango-River",
+            },
+        )
+        staff_password_response = self.client.post(
+            f"/admin-portal/staff/{self.user.pk}/password/",
+            {
+                "new_password1": "Tundra-Maple-73-Harbor-Pine",
+                "new_password2": "Tundra-Maple-73-Harbor-Pine",
+            },
+        )
+        owner.refresh_from_db()
+        self.user.refresh_from_db()
+
+        self.assertEqual(own_password_response.status_code, 302)
+        self.assertEqual(staff_password_response.status_code, 302)
+        self.assertTrue(owner.check_password("Cobalt-Distance-94-Mango-River"))
+        self.assertTrue(self.user.check_password("Tundra-Maple-73-Harbor-Pine"))
+
+    def test_login_discloses_inactive_account_and_no_active_shop(self):
+        self.user.is_active = False
+        self.user.save(update_fields=["is_active"])
+        inactive_account = self.client.post(
+            "/accounts/login/",
+            {"username": "cashier", "password": "test-password"},
+        )
+        self.user.is_active = True
+        self.user.save(update_fields=["is_active"])
+        inactive_shop = self.batch.shop
+        inactive_shop.is_active = False
+        inactive_shop.save(update_fields=["is_active"])
+        no_active_shop = self.client.post(
+            "/accounts/login/",
+            {"username": "cashier", "password": "test-password"},
+        )
+
+        self.assertContains(inactive_account, "This staff account is inactive")
+        self.assertContains(no_active_shop, "No active shop is assigned")

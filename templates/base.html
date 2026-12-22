@@ -36,19 +36,6 @@
         </nav>
       </details>
 
-      <div class="account-area">
-        <div class="account-identity">
-          <span class="account-avatar" aria-hidden="true">{{ request.user.get_full_name|default:request.user.username|first|upper }}</span>
-          <span class="account-copy">
-            <strong>{{ request.user.get_full_name|default:request.user.username }}</strong>
-            <small>{{ request.user.profile.get_role_display }}</small>
-          </span>
-        </div>
-        <a class="profile-link" href="{% url 'staff_profile' %}">Profile</a>
-        <form method="post" action="{% url 'logout' %}">
-          {% csrf_token %}<button class="signout-button" type="submit">Sign out</button>
-        </form>
-      </div>
     </div>
   </header>
   {% endif %}

@@ -1,29 +1,30 @@
 {% with role=request.user.profile.role %}
   {% if role == "owner" %}
     <a class="nav-link{% if request.resolver_match.url_name == 'management' %} is-active{% endif %}" href="{% url 'management' %}">Overview</a>
-    <a class="nav-link{% if request.resolver_match.url_name == 'sales_mode' and request.resolver_match.kwargs.mode == 'retail' %} is-active{% endif %}" href="{% url 'sales_mode' mode='retail' %}">Retail</a>
-    <a class="nav-link{% if request.resolver_match.url_name == 'sales_mode' and request.resolver_match.kwargs.mode == 'wholesale' %} is-active{% endif %}" href="{% url 'sales_mode' mode='wholesale' %}">Wholesale</a>
+    <a class="nav-link{% if request.resolver_match.kwargs.mode == 'retail' %} is-active{% endif %}" href="{% url 'sales_mode' mode='retail' %}">Retail</a>
+    <a class="nav-link{% if request.resolver_match.kwargs.mode == 'wholesale' %} is-active{% endif %}" href="{% url 'sales_mode' mode='wholesale' %}">Wholesale</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'products' or request.resolver_match.url_name == 'product_create' or request.resolver_match.url_name == 'product_edit' %} is-active{% endif %}" href="{% url 'products' %}">Medicines</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'owner_stock_list' or request.resolver_match.url_name == 'stock_in' or request.resolver_match.url_name == 'stock_batch_edit' %} is-active{% endif %}" href="{% url 'owner_stock_list' %}">Stock</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff' or request.resolver_match.url_name == 'staff_create' or request.resolver_match.url_name == 'staff_edit' %} is-active{% endif %}" href="{% url 'staff' %}">Staff</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_sale_history' %} is-active{% endif %}" href="{% url 'staff_sale_history' %}">History</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'sales_report' %} is-active{% endif %}" href="{% url 'sales_report' %}">Reports</a>
+    <a class="nav-link{% if request.resolver_match.url_name == 'shops' or request.resolver_match.url_name == 'shop_create' or request.resolver_match.url_name == 'shop_edit' %} is-active{% endif %}" href="{% url 'shops' %}">Shops</a>
   {% elif role == "manager" %}
     <a class="nav-link{% if request.resolver_match.url_name == 'management' %} is-active{% endif %}" href="{% url 'management' %}">Overview</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'stock_in' %} is-active{% endif %}" href="{% url 'stock_in' %}">Receive stock</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shared stock</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_sale_history' %} is-active{% endif %}" href="{% url 'staff_sale_history' %}">History</a>
   {% elif role == "dual_sales" %}
-    <a class="nav-link{% if request.resolver_match.url_name == 'sales_mode' and request.resolver_match.kwargs.mode == 'retail' %} is-active{% endif %}" href="{% url 'sales_mode' mode='retail' %}">Retail</a>
-    <a class="nav-link{% if request.resolver_match.url_name == 'sales_mode' and request.resolver_match.kwargs.mode == 'wholesale' %} is-active{% endif %}" href="{% url 'sales_mode' mode='wholesale' %}">Wholesale</a>
+    <a class="nav-link{% if request.resolver_match.kwargs.mode == 'retail' %} is-active{% endif %}" href="{% url 'sales_mode' mode='retail' %}">Retail</a>
+    <a class="nav-link{% if request.resolver_match.kwargs.mode == 'wholesale' %} is-active{% endif %}" href="{% url 'sales_mode' mode='wholesale' %}">Wholesale</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shared stock</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_sale_history' %} is-active{% endif %}" href="{% url 'staff_sale_history' %}">History</a>
   {% elif role == "retail_cashier" %}
-    <a class="nav-link{% if request.resolver_match.url_name == 'sales_mode' %} is-active{% endif %}" href="{% url 'sales_mode' mode='retail' %}">Retail sales</a>
+    <a class="nav-link{% if request.resolver_match.url_name == 'sales_mode' or request.resolver_match.url_name == 'shop_sales_mode' %} is-active{% endif %}" href="{% url 'sales_mode' mode='retail' %}">Retail sales</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shared stock</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_sale_history' %} is-active{% endif %}" href="{% url 'staff_sale_history' %}">History</a>
   {% elif role == "wholesale_clerk" %}
-    <a class="nav-link{% if request.resolver_match.url_name == 'sales_mode' %} is-active{% endif %}" href="{% url 'sales_mode' mode='wholesale' %}">Wholesale sales</a>
+    <a class="nav-link{% if request.resolver_match.url_name == 'sales_mode' or request.resolver_match.url_name == 'shop_sales_mode' %} is-active{% endif %}" href="{% url 'sales_mode' mode='wholesale' %}">Wholesale sales</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shared stock</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_sale_history' %} is-active{% endif %}" href="{% url 'staff_sale_history' %}">History</a>
   {% else %}
@@ -31,3 +32,17 @@
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_sale_history' %} is-active{% endif %}" href="{% url 'staff_sale_history' %}">History</a>
   {% endif %}
 {% endwith %}
+<div class="account-area">
+  <div class="account-identity">
+    <span class="account-avatar" aria-hidden="true">{{ request.user.get_full_name|default:request.user.username|first|upper }}</span>
+    <span class="account-copy">
+      <strong>{{ request.user.get_full_name|default:request.user.username }}</strong>
+      <small>{{ request.user.profile.get_role_display }}</small>
+    </span>
+  </div>
+  <a class="profile-link" href="{% url 'staff_profile' %}">Profile</a>
+  <a class="profile-link" href="{% url 'staff_password_change' %}">Password</a>
+  <form method="post" action="{% url 'logout' %}">
+    {% csrf_token %}<button class="signout-button" type="submit">Sign out</button>
+  </form>
+</div>

@@ -6,11 +6,11 @@ from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.forms import PasswordChangeForm
+from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
 from django.contrib.auth.views import LoginView
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q, Sum, Value
+from django.db.models import Count, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -23,6 +23,8 @@ from .forms import (
     StaffForm,
     StaffProfileForm,
     StaffRoleForm,
+    ShopForm,
+    StaffAuthenticationForm,
     StockBatchEditForm,
     StockInForm,
     staff_role_choices,
@@ -32,6 +34,7 @@ from .models import (
     Product,
     Sale,
     SaleItem,
+    Shop,
     StockBatch,
     UserProfile,
 )
@@ -76,6 +79,32 @@ def require_staff_profile(user):
         raise PermissionDenied
 
 
+def accessible_shops(user):
+    if is_owner(user):
+        return Shop.objects.filter(is_active=True)
+    profile = profile_for(user)
+    if profile is None:
+        return Shop.objects.none()
+    return profile.shops.filter(is_active=True)
+
+
+def require_shop_access(user, shop):
+    if not shop.is_active or not accessible_shops(user).filter(pk=shop.pk).exists():
+        raise PermissionDenied
+
+
+def default_accessible_shop(user):
+    shops = accessible_shops(user)
+    if is_owner(user):
+        main_shop = shops.filter(name="Main Chemist").first()
+        if main_shop is not None:
+            return main_shop
+    shop = shops.order_by("name", "pk").first()
+    if shop is None:
+        raise PermissionDenied
+    return shop
+
+
 def allowed_mode(user, mode):
     if is_owner(user):
         return True
@@ -103,6 +132,7 @@ def home(request):
 class SuevaLoginView(LoginView):
     template_name = "registration/login.html"
     redirect_authenticated_user = True
+    authentication_form = StaffAuthenticationForm
 
 
 @login_required
@@ -112,13 +142,16 @@ def sales_home(request):
     profile = profile_for(request.user)
     if profile is None:
         raise PermissionDenied
+    shop = default_accessible_shop(request.user)
     if profile.role == UserProfile.Role.WHOLESALE_CLERK:
-        return redirect("sales_mode", mode=Sale.Mode.WHOLESALE)
+        return redirect(
+            "shop_sales_mode", shop_id=shop.pk, mode=Sale.Mode.WHOLESALE
+        )
     if profile.role in {
         UserProfile.Role.RETAIL_CASHIER,
         UserProfile.Role.DUAL_SALES,
     }:
-        return redirect("sales_mode", mode=Sale.Mode.RETAIL)
+        return redirect("shop_sales_mode", shop_id=shop.pk, mode=Sale.Mode.RETAIL)
     raise PermissionDenied
 
 
@@ -126,10 +159,11 @@ def sales_home(request):
 def staff_overview(request):
     require_staff_profile(request.user)
     today = timezone.localdate()
-    stats = inventory_kpis(today=today)
+    shop_ids = list(accessible_shops(request.user).values_list("pk", flat=True))
+    stats = inventory_kpis(shop_ids=shop_ids, today=today)
     low_stock = [
         row
-        for row in _stock_product_rows(today)
+        for row in _stock_product_rows(today, shop_ids=shop_ids)
         if row["stock_units"] <= row["reorder_level"]
     ][:8]
     return render(
@@ -142,22 +176,30 @@ def staff_overview(request):
 @login_required
 def staff_shared_stats(request):
     require_staff_profile(request.user)
-    return JsonResponse(inventory_kpis(today=timezone.localdate()))
+    shop_ids = list(accessible_shops(request.user).values_list("pk", flat=True))
+    return JsonResponse(inventory_kpis(shop_ids=shop_ids, today=timezone.localdate()))
 
 
 @login_required
 def staff_sale_history(request):
     require_staff_profile(request.user)
+    shops = accessible_shops(request.user)
     return render(
         request,
         "staff/sales_history.html",
-        {"sales": _sales_history_rows(), "is_owner": is_owner(request.user)},
+        {
+            "sales": _sales_history_rows(shops),
+            "is_owner": is_owner(request.user),
+        },
     )
 
 
-def _sales_history_rows():
+def _sales_history_rows(shops=None):
+    sale_queryset = Sale.objects.filter(status=Sale.Status.COMPLETED)
+    if shops is not None:
+        sale_queryset = sale_queryset.filter(shop__in=shops)
     sales = list(
-        Sale.objects.filter(status=Sale.Status.COMPLETED).values(
+        sale_queryset.values(
             "id",
             "mode",
             "customer_name",
@@ -165,6 +207,7 @@ def _sales_history_rows():
             "payment_mode",
             "created_at",
             "sold_by__username",
+            "shop__name",
         )
     )
     items_by_sale = defaultdict(list)
@@ -198,6 +241,82 @@ def owner_print_sales_history(request):
 
 
 @login_required
+def shop_list(request):
+    require_owner(request.user)
+    shops = Shop.objects.annotate(
+        stock_batch_count=Count("stock_batches", distinct=True),
+        sale_count=Count("sales", distinct=True),
+        staff_count=Count("staff_profiles", distinct=True),
+    )
+    return render(request, "management/shops.html", {"shops": shops})
+
+
+@login_required
+def shop_create(request):
+    require_owner(request.user)
+    form = ShopForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        shop = form.save()
+        AuditLog.objects.create(
+            actor=request.user,
+            action="shop",
+            details=f"Created shop {shop.name}",
+        )
+        messages.success(request, f"{shop.name} is ready to receive stock and sales.")
+        return redirect("shops")
+    return render(
+        request,
+        "management/form.html",
+        {"form": form, "title": "Add shop", "cancel_url": "shops"},
+    )
+
+
+@login_required
+def shop_edit(request, shop_id):
+    require_owner(request.user)
+    shop = get_object_or_404(Shop, pk=shop_id)
+    form = ShopForm(request.POST or None, instance=shop)
+    if request.method == "POST" and form.is_valid():
+        updated_shop = form.save()
+        AuditLog.objects.create(
+            actor=request.user,
+            action="shop",
+            details=f"Updated shop {updated_shop.name}",
+        )
+        messages.success(request, f"{updated_shop.name} was updated.")
+        return redirect("shops")
+    return render(
+        request,
+        "management/form.html",
+        {
+            "form": form,
+            "title": f"Edit shop · {shop.name}",
+            "cancel_url": "shops",
+        },
+    )
+
+
+@login_required
+@require_POST
+def shop_delete(request, shop_id):
+    require_owner(request.user)
+    shop = get_object_or_404(Shop, pk=shop_id)
+    if shop.name == "Main Chemist":
+        messages.error(request, "The Main Chemist shop cannot be deleted.")
+        return redirect("shops")
+    if shop.stock_batches.exists() or shop.sales.exists() or shop.staff_profiles.exists():
+        shop.is_active = False
+        shop.save(update_fields=["is_active", "updated_at"])
+        message = f"{shop.name} was deactivated to preserve its records and assignments."
+    else:
+        message = f"{shop.name} was deleted."
+        shop.delete()
+    AuditLog.objects.create(actor=request.user, action="shop", details=message)
+    messages.success(request, message)
+    return redirect("shops")
+
+
+@login_required
 def staff_profile(request):
     require_staff_profile(request.user)
     form = StaffProfileForm(request.POST or None, instance=request.user)
@@ -215,7 +334,8 @@ def staff_profile(request):
 @login_required
 def staff_password_change(request):
     require_staff_profile(request.user)
-    form = PasswordChangeForm(request.user, request.POST or None)
+    form_class = SetPasswordForm if is_owner(request.user) else PasswordChangeForm
+    form = form_class(request.user, request.POST or None)
     if request.method == "POST" and form.is_valid():
         user = form.save()
         update_session_auth_hash(request, user)
@@ -224,9 +344,14 @@ def staff_password_change(request):
     return render(request, "accounts/password_change.html", {"form": form})
 
 
-def _recent_sale_rows(user, mode):
+def _recent_sale_rows(user, mode, shop):
     rows = (
-        Sale.objects.filter(sold_by=user, mode=mode, status=Sale.Status.COMPLETED)
+        Sale.objects.filter(
+            sold_by=user,
+            shop=shop,
+            mode=mode,
+            status=Sale.Status.COMPLETED,
+        )
         .annotate(
             total=Coalesce(Sum("items__revenue"), Value(Decimal("0.00"))),
             item_count=Count("items"),
@@ -237,15 +362,21 @@ def _recent_sale_rows(user, mode):
 
 
 @login_required
-def sales_mode(request, mode):
+def sales_mode(request, mode, shop_id=None):
     if mode not in Sale.Mode.values or not allowed_mode(request.user, mode):
         raise PermissionDenied
-    products = sellable_products(mode)
-    recent_sales = _recent_sale_rows(request.user, mode)
+    if shop_id is not None:
+        shop = get_object_or_404(Shop, pk=shop_id)
+    else:
+        shop = default_accessible_shop(request.user)
+    require_shop_access(request.user, shop)
+    products = sellable_products(mode, shop=shop)
+    recent_sales = _recent_sale_rows(request.user, mode, shop)
     drafts = []
     if mode == Sale.Mode.WHOLESALE:
         drafts = list(
             Sale.objects.filter(
+                shop=shop,
                 mode=mode,
                 status=Sale.Status.DRAFT,
                 sold_by=request.user,
@@ -262,6 +393,8 @@ def sales_mode(request, mode):
     profile = profile_for(request.user)
     context = {
         "mode": mode,
+        "shop": shop,
+        "shops": accessible_shops(request.user),
         "products": products,
         "recent_sales": recent_sales,
         "drafts": drafts,
@@ -273,11 +406,13 @@ def sales_mode(request, mode):
 
 
 @login_required
-def sale_create(request, mode):
+def sale_create(request, mode, shop_id=None):
     if mode not in Sale.Mode.values or not allowed_mode(request.user, mode):
         raise PermissionDenied
+    shop = get_object_or_404(Shop, pk=shop_id) if shop_id else default_accessible_shop(request.user)
+    require_shop_access(request.user, shop)
     if request.method != "POST":
-        return redirect("sales_mode", mode=mode)
+        return redirect("shop_sales_mode", shop_id=shop.pk, mode=mode)
 
     product_ids = request.POST.getlist("product_ids")
     quantities = request.POST.getlist("quantities")
@@ -305,6 +440,7 @@ def sale_create(request, mode):
             lines=lines,
             payment_mode=request.POST.get("payment_mode", Sale.PaymentMode.CASH),
             status=order_status,
+            shop=shop,
         )
     except (ValidationError, ValueError) as exc:
         error = (
@@ -313,12 +449,14 @@ def sale_create(request, mode):
             else "Enter a valid product and quantity."
         )
         messages.error(request, error)
-        return redirect("sales_mode", mode=mode)
+        return redirect("shop_sales_mode", shop_id=shop.pk, mode=mode)
     if sale.status == Sale.Status.DRAFT:
         messages.success(
             request, "Draft saved. No stock was reserved; retail sales can continue."
         )
-        return redirect("sales_mode", mode=Sale.Mode.WHOLESALE)
+        return redirect(
+            "shop_sales_mode", shop_id=shop.pk, mode=Sale.Mode.WHOLESALE
+        )
     return redirect("sale_receipt", sale_id=sale.pk)
 
 
@@ -330,13 +468,16 @@ def draft_complete(request, sale_id):
     )
     if not allowed_mode(request.user, Sale.Mode.WHOLESALE):
         raise PermissionDenied
+    require_shop_access(request.user, sale.shop)
     if sale.sold_by_id != request.user.id and not is_owner(request.user):
         raise PermissionDenied
     try:
         complete_draft_sale(sale=sale, actor=request.user)
     except ValidationError as exc:
         messages.error(request, exc.messages[0])
-        return redirect("sales_mode", mode=Sale.Mode.WHOLESALE)
+        return redirect(
+            "shop_sales_mode", shop_id=sale.shop_id, mode=Sale.Mode.WHOLESALE
+        )
     return redirect("sale_receipt", sale_id=sale.pk)
 
 
@@ -350,6 +491,7 @@ def sale_receipt(request, sale_id):
         raise PermissionDenied
     if not allowed_mode(request.user, sale.mode):
         raise PermissionDenied
+    require_shop_access(request.user, sale.shop)
     total = sale.items.aggregate(total=Sum("revenue"))["total"] or Decimal("0.00")
     lines = list(
         sale.items.values(
@@ -363,6 +505,7 @@ def sale_receipt(request, sale_id):
     receipt = {
         "id": sale.pk,
         "mode": sale.mode,
+        "shop": sale.shop,
         "status": sale.status,
         "payment_mode": sale.get_payment_mode_display(),
         "customer_name": sale.customer_name,
@@ -375,19 +518,22 @@ def sale_receipt(request, sale_id):
     return render(request, "sales/receipt.html", {"sale": receipt})
 
 
-def _stock_product_rows(today):
-    stock_filter = Q(
-        batches__status=StockBatch.Status.ACTIVE,
-        batches__expiry_date__gt=today,
-    )
-    return list(
-        Product.objects.filter(active=True)
-        .annotate(
+def _stock_product_rows(today, *, shop_ids=None):
+    shops = Shop.objects.filter(is_active=True)
+    if shop_ids is not None:
+        shops = shops.filter(pk__in=shop_ids)
+    rows = []
+    for shop in shops.values("id", "name"):
+        stock_filter = Q(
+            batches__shop_id=shop["id"],
+            batches__status=StockBatch.Status.ACTIVE,
+            batches__expiry_date__gt=today,
+        )
+        shop_rows = Product.objects.filter(active=True).annotate(
             stock_units=Coalesce(
                 Sum("batches__quantity_remaining", filter=stock_filter), Value(0)
             )
-        )
-        .values(
+        ).values(
             "id",
             "name",
             "sku",
@@ -397,8 +543,11 @@ def _stock_product_rows(today):
             "reorder_level",
             "stock_units",
         )
-        .order_by("name")
-    )
+        for row in shop_rows:
+            row["shop_id"] = shop["id"]
+            row["shop_name"] = shop["name"]
+            rows.append(row)
+    return sorted(rows, key=lambda row: (row["name"], row["shop_name"]))
 
 
 @login_required
@@ -406,16 +555,18 @@ def management(request):
     if not can_manage(request.user):
         raise PermissionDenied
     today = timezone.localdate()
-    stats = inventory_kpis(today=today)
+    shop_ids = list(accessible_shops(request.user).values_list("pk", flat=True))
+    stats = inventory_kpis(shop_ids=shop_ids, today=today)
     low_stock = [
         row
-        for row in _stock_product_rows(today)
+        for row in _stock_product_rows(today, shop_ids=shop_ids)
         if row["stock_units"] <= row["reorder_level"]
     ][:8]
     expiring_soon = list(
         StockBatch.objects.filter(
             status=StockBatch.Status.ACTIVE,
             quantity_remaining__gt=0,
+            shop_id__in=shop_ids,
             expiry_date__gt=today,
             expiry_date__lte=today + timedelta(days=90),
         )
@@ -428,6 +579,7 @@ def management(request):
             "batch_code",
             "quantity_remaining",
             "expiry_date",
+            "shop__name",
         )[:8]
     )
     for row in expiring_soon:
@@ -440,6 +592,8 @@ def management(request):
         "recent_audit": AuditLog.objects.select_related("actor")[:8],
         "is_owner": is_owner(request.user),
     }
+    if is_owner(request.user):
+        context["shop_count"] = Shop.objects.filter(is_active=True).count()
     if is_owner(request.user):
         today_sales = Sale.objects.filter(created_at__date=today)
         month_start = today.replace(day=1)
@@ -462,8 +616,10 @@ def management_stats(request):
     if not can_manage(request.user):
         raise PermissionDenied
     today = timezone.localdate()
-    stats = inventory_kpis(today=today)
+    shop_ids = list(accessible_shops(request.user).values_list("pk", flat=True))
+    stats = inventory_kpis(shop_ids=shop_ids, today=today)
     if is_owner(request.user):
+        stats["shop_count"] = Shop.objects.filter(is_active=True).count()
         month_start = today.replace(day=1)
         stats["today_financials"] = financial_totals(
             Sale.objects.filter(created_at__date=today)
@@ -500,6 +656,7 @@ def inventory_alert(request, alert_type):
     profit_alert = alert_type in {"profit-today", "profit-month"}
     if profit_alert:
         require_owner(request.user)
+    shop_ids = list(accessible_shops(request.user).values_list("pk", flat=True))
 
     context = {
         "title": titles[alert_type],
@@ -513,6 +670,7 @@ def inventory_alert(request, alert_type):
             quantity_remaining__gt=0,
             expiry_date__gt=today,
             product__active=True,
+            shop_id__in=shop_ids,
         )
         search = request.GET.get("q", "").strip()
         if search:
@@ -529,18 +687,21 @@ def inventory_alert(request, alert_type):
             "quantity_remaining",
             "expiry_date",
             "location__name",
+            "shop__name",
         )
         context["query"] = search
     elif alert_type == "sold-today":
         context["sold_items"] = SaleItem.objects.filter(
             sale__status=Sale.Status.COMPLETED,
             sale__created_at__date=today,
+            sale__shop_id__in=shop_ids,
         ).values(
             "sale_id",
             "sale__mode",
             "sale__customer_name",
             "sale__sold_by__username",
             "sale__created_at",
+            "sale__shop__name",
             "product_name",
             "quantity",
             "quantity_base_units",
@@ -552,6 +713,7 @@ def inventory_alert(request, alert_type):
             status=StockBatch.Status.ACTIVE,
             quantity_remaining__gt=0,
             expiry_date__lte=today,
+            shop_id__in=shop_ids,
         ).values(
             "id",
             "product__name",
@@ -561,11 +723,13 @@ def inventory_alert(request, alert_type):
             "quantity_remaining",
             "expiry_date",
             "location__name",
+            "shop__name",
         )
         context["quarantined_batches"] = StockBatch.objects.filter(
             status=StockBatch.Status.QUARANTINED,
             quantity_remaining__gt=0,
             expiry_date__lte=today,
+            shop_id__in=shop_ids,
         ).values(
             "product__name",
             "product__sku",
@@ -574,6 +738,7 @@ def inventory_alert(request, alert_type):
             "quantity_remaining",
             "expiry_date",
             "location__name",
+            "shop__name",
         )
     elif alert_type == "expiring-14":
         context["batches"] = StockBatch.objects.filter(
@@ -581,6 +746,7 @@ def inventory_alert(request, alert_type):
             quantity_remaining__gt=0,
             expiry_date__gt=today,
             expiry_date__lte=today + timedelta(days=14),
+            shop_id__in=shop_ids,
         ).values(
             "product__name",
             "product__sku",
@@ -589,6 +755,7 @@ def inventory_alert(request, alert_type):
             "quantity_remaining",
             "expiry_date",
             "location__name",
+            "shop__name",
         )
     elif alert_type == "expiring-30-90":
         context["batches"] = StockBatch.objects.filter(
@@ -596,6 +763,7 @@ def inventory_alert(request, alert_type):
             quantity_remaining__gt=0,
             expiry_date__gte=today + timedelta(days=30),
             expiry_date__lte=today + timedelta(days=90),
+            shop_id__in=shop_ids,
         ).values(
             "product__name",
             "product__sku",
@@ -604,15 +772,17 @@ def inventory_alert(request, alert_type):
             "quantity_remaining",
             "expiry_date",
             "location__name",
+            "shop__name",
         )
     elif alert_type == "low-stock":
         context["products"] = [
             row
-            for row in _stock_product_rows(today)
+            for row in _stock_product_rows(today, shop_ids=shop_ids)
             if row["stock_units"] <= row["reorder_level"]
         ]
     elif alert_type in {"profit-today", "profit-month"}:
         queryset = Sale.objects.filter(status=Sale.Status.COMPLETED)
+        queryset = queryset.filter(shop_id__in=shop_ids)
         if alert_type == "profit-today":
             queryset = queryset.filter(created_at__date=today)
         else:
@@ -638,6 +808,7 @@ def expired_batch_action(request, batch_id):
         quantity_remaining__gt=0,
         expiry_date__lte=today,
     )
+    require_shop_access(request.user, batch.shop)
     action = request.POST.get("action")
     if action not in {StockBatch.Status.QUARANTINED, StockBatch.Status.DISPOSED}:
         raise PermissionDenied
@@ -667,12 +838,14 @@ def product_list(request):
 @login_required
 def shared_stock_list(request):
     require_staff_profile(request.user)
+    shop_ids = list(accessible_shops(request.user).values_list("pk", flat=True))
     batches = StockBatch.objects.filter(
         status=StockBatch.Status.ACTIVE,
         quantity_remaining__gt=0,
         expiry_date__gt=timezone.localdate(),
         product__active=True,
-    ).select_related("product", "location")
+        shop_id__in=shop_ids,
+    ).select_related("product", "location", "shop")
     search = request.GET.get("q", "").strip()
     if search:
         batches = batches.filter(
@@ -683,7 +856,7 @@ def shared_stock_list(request):
     return render(
         request,
         "staff/available_stock.html",
-        {"batches": batches, "query": search},
+        {"batches": batches, "query": search, "shops": accessible_shops(request.user)},
     )
 
 
@@ -691,7 +864,7 @@ def shared_stock_list(request):
 def owner_stock_list(request):
     require_owner(request.user)
     batches = StockBatch.objects.select_related(
-        "product", "location", "received_by"
+        "product", "location", "received_by", "shop"
     )
     return render(request, "management/stock.html", {"batches": batches})
 
@@ -751,7 +924,8 @@ def stock_in(request):
     if not can_manage(request.user):
         raise PermissionDenied
     owner = is_owner(request.user)
-    form = StockInForm(request.POST or None, owner=owner)
+    shops = accessible_shops(request.user)
+    form = StockInForm(request.POST or None, owner=owner, shops=shops)
     if request.method == "POST" and form.is_valid():
         batch = form.save(commit=False)
         batch.received_by = request.user
@@ -866,6 +1040,33 @@ def staff_edit(request, user_id):
 
 
 @login_required
+def staff_password_reset(request, user_id):
+    require_owner(request.user)
+    staff_user = get_object_or_404(get_user_model(), pk=user_id)
+    form = SetPasswordForm(staff_user, request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        updated_user = form.save()
+        if updated_user.pk == request.user.pk:
+            update_session_auth_hash(request, updated_user)
+        AuditLog.objects.create(
+            actor=request.user,
+            action="staff",
+            details=f"Reset password for {staff_user.username}",
+        )
+        messages.success(request, f"Password updated for {staff_user.username}.")
+        return redirect("staff")
+    return render(
+        request,
+        "accounts/password_change.html",
+        {
+            "form": form,
+            "title": f"Set password · {staff_user.username}",
+            "owner_reset": True,
+        },
+    )
+
+
+@login_required
 def staff_create(request):
     require_owner(request.user)
     form = StaffForm(request.POST or None, is_owner=True)
@@ -954,7 +1155,7 @@ def staff_delete(request, user_id):
 def sales_report(request):
     require_owner(request.user)
     sales = Sale.objects.filter(status=Sale.Status.COMPLETED).select_related(
-        "sold_by"
+        "sold_by", "shop"
     ).prefetch_related("items")
     return render(
         request,

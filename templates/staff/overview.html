@@ -12,8 +12,8 @@
 </section>
 <section class="panel">
   <div class="panel-head"><div><h2>Restock watch</h2><p class="muted">Sellable units compared to each product's reorder level</p></div></div>
-  <div class="table-wrap"><table class="data-table"><thead><tr><th>Medicine</th><th>Available stock</th><th>Reorder at</th><th>Status</th></tr></thead><tbody>
-  {% for product in low_stock %}<tr><td>{{ product.name }}</td><td><span class="stock-count low">{{ product.stock_units }} {{ product.base_unit }}</span></td><td>{{ product.reorder_level }}</td><td><a href="{% url 'inventory_alert' alert_type='low-stock' %}">View restock list</a></td></tr>{% empty %}<tr><td colspan="4" class="empty-state">No products currently need reordering.</td></tr>{% endfor %}
+  <div class="table-wrap"><table class="data-table"><thead><tr><th>Shop</th><th>Medicine</th><th>Available stock</th><th>Reorder at</th><th>Status</th></tr></thead><tbody>
+  {% for product in low_stock %}<tr><td>{{ product.shop_name }}</td><td>{{ product.name }}</td><td><span class="stock-count low">{{ product.stock_units }} {{ product.base_unit }}</span></td><td>{{ product.reorder_level }}</td><td><a href="{% url 'inventory_alert' alert_type='low-stock' %}">View restock list</a></td></tr>{% empty %}<tr><td colspan="5" class="empty-state">No products currently need reordering.</td></tr>{% endfor %}
   </tbody></table></div>
 </section>
 {% endblock %}
