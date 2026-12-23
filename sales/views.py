@@ -18,7 +18,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .forms import (
-    ProductForm,
+    MedicineForm,
     StaffEditForm,
     StaffForm,
     StaffProfileForm,
@@ -31,18 +31,22 @@ from .forms import (
 )
 from .models import (
     AuditLog,
+    Medicine,
     Product,
     Sale,
     SaleItem,
     Shop,
     StockBatch,
     UserProfile,
+    ensure_shop_products,
 )
 from .services import (
     complete_draft_sale,
     create_sale,
     financial_totals,
     inventory_kpis,
+    reverse_sale,
+    sale_completed_at,
     sales_summary,
     sellable_products,
 )
@@ -256,7 +260,9 @@ def shop_create(request):
     require_owner(request.user)
     form = ShopForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        shop = form.save()
+        with transaction.atomic():
+            shop = form.save()
+            ensure_shop_products(shop)
         AuditLog.objects.create(
             actor=request.user,
             action="shop",
@@ -278,6 +284,7 @@ def shop_edit(request, shop_id):
     form = ShopForm(request.POST or None, instance=shop)
     if request.method == "POST" and form.is_valid():
         updated_shop = form.save()
+        ensure_shop_products(updated_shop)
         AuditLog.objects.create(
             actor=request.user,
             action="shop",
@@ -304,7 +311,12 @@ def shop_delete(request, shop_id):
     if shop.name == "Main Chemist":
         messages.error(request, "The Main Chemist shop cannot be deleted.")
         return redirect("shops")
-    if shop.stock_batches.exists() or shop.sales.exists() or shop.staff_profiles.exists():
+    if (
+        shop.products.exists()
+        or shop.stock_batches.exists()
+        or shop.sales.exists()
+        or shop.staff_profiles.exists()
+    ):
         shop.is_active = False
         shop.save(update_fields=["is_active", "updated_at"])
         message = f"{shop.name} was deactivated to preserve its records and assignments."
@@ -529,25 +541,62 @@ def _stock_product_rows(today, *, shop_ids=None):
             batches__status=StockBatch.Status.ACTIVE,
             batches__expiry_date__gt=today,
         )
-        shop_rows = Product.objects.filter(active=True).annotate(
+        shop_rows = Product.objects.filter(
+            active=True,
+            medicine__active=True,
+            shop_id=shop["id"],
+        ).annotate(
             stock_units=Coalesce(
                 Sum("batches__quantity_remaining", filter=stock_filter), Value(0)
             )
         ).values(
             "id",
-            "name",
-            "sku",
-            "base_unit",
-            "pack_unit",
-            "units_per_pack",
+            "medicine__name",
+            "medicine__sku",
+            "medicine__base_unit",
+            "medicine__pack_unit",
+            "medicine__units_per_pack",
             "reorder_level",
             "stock_units",
         )
         for row in shop_rows:
+            row["name"] = row.pop("medicine__name")
+            row["sku"] = row.pop("medicine__sku")
+            row["base_unit"] = row.pop("medicine__base_unit")
+            row["pack_unit"] = row.pop("medicine__pack_unit")
+            row["units_per_pack"] = row.pop("medicine__units_per_pack")
             row["shop_id"] = shop["id"]
             row["shop_name"] = shop["name"]
             rows.append(row)
     return sorted(rows, key=lambda row: (row["name"], row["shop_name"]))
+
+
+def _shop_stock_rows(today):
+    sellable_batches = Q(
+        stock_batches__status=StockBatch.Status.ACTIVE,
+        stock_batches__quantity_remaining__gt=0,
+        stock_batches__expiry_date__gt=today,
+        stock_batches__product__active=True,
+        stock_batches__product__medicine__active=True,
+    )
+    return list(
+        Shop.objects.filter(is_active=True)
+        .annotate(
+            available_units=Coalesce(
+                Sum(
+                    "stock_batches__quantity_remaining",
+                    filter=sellable_batches,
+                ),
+                Value(0),
+            ),
+            available_products=Count(
+                "stock_batches__product",
+                filter=sellable_batches,
+                distinct=True,
+            ),
+        )
+        .values("id", "name", "available_units", "available_products")
+    )
 
 
 @login_required
@@ -574,8 +623,8 @@ def management(request):
         .order_by("expiry_date")
         .values(
             "id",
-            "product__name",
-            "product__base_unit",
+            "product__medicine__name",
+            "product__medicine__base_unit",
             "batch_code",
             "quantity_remaining",
             "expiry_date",
@@ -594,7 +643,28 @@ def management(request):
     }
     if is_owner(request.user):
         context["shop_count"] = Shop.objects.filter(is_active=True).count()
+        context["shop_stock_cards"] = _shop_stock_rows(today)
     if is_owner(request.user):
+        now = timezone.now()
+        recent_sales = list(
+            Sale.objects.filter(
+                status__in=[Sale.Status.COMPLETED, Sale.REVERSED_STATUS]
+            )
+            .select_related("shop", "sold_by")
+            .prefetch_related("items")
+            .order_by("-created_at")[:10]
+        )
+        for sale in recent_sales:
+            completed_at = sale_completed_at(sale)
+            sale.dashboard_total = sum(
+                (item.revenue for item in sale.items.all()), Decimal("0.00")
+            )
+            sale.undo_available = (
+                sale.status == Sale.Status.COMPLETED
+                and completed_at <= now
+                and now - completed_at <= timedelta(hours=2)
+            )
+        context["recent_sales"] = recent_sales
         today_sales = Sale.objects.filter(created_at__date=today)
         month_start = today.replace(day=1)
         month_sales = Sale.objects.filter(
@@ -612,6 +682,23 @@ def management(request):
 
 
 @login_required
+@require_POST
+def sale_undo(request, sale_id):
+    require_owner(request.user)
+    get_object_or_404(Sale, pk=sale_id)
+    try:
+        sale = reverse_sale(sale_id=sale_id, actor=request.user)
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+    else:
+        messages.success(
+            request,
+            f"Sale #{sale.pk} was undone and its stock was returned to the original batches.",
+        )
+    return redirect("management")
+
+
+@login_required
 def management_stats(request):
     if not can_manage(request.user):
         raise PermissionDenied
@@ -620,6 +707,7 @@ def management_stats(request):
     stats = inventory_kpis(shop_ids=shop_ids, today=today)
     if is_owner(request.user):
         stats["shop_count"] = Shop.objects.filter(is_active=True).count()
+        stats["shop_stock"] = _shop_stock_rows(today)
         month_start = today.replace(day=1)
         stats["today_financials"] = financial_totals(
             Sale.objects.filter(created_at__date=today)
@@ -637,7 +725,7 @@ def management_stats(request):
 
 
 @login_required
-def inventory_alert(request, alert_type):
+def inventory_alert(request, alert_type, shop_id=None):
     if profile_for(request.user) is None:
         raise PermissionDenied
     today = timezone.localdate()
@@ -657,12 +745,22 @@ def inventory_alert(request, alert_type):
     if profit_alert:
         require_owner(request.user)
     shop_ids = list(accessible_shops(request.user).values_list("pk", flat=True))
+    selected_shop = (
+        get_object_or_404(accessible_shops(request.user), pk=shop_id)
+        if shop_id is not None
+        else None
+    )
 
     context = {
-        "title": titles[alert_type],
+        "title": (
+            f"Available stock · {selected_shop.name}"
+            if alert_type == "available-stock" and selected_shop is not None
+            else titles[alert_type]
+        ),
         "alert_type": alert_type,
         "today": today,
         "can_manage": can_manage(request.user),
+        "selected_shop": selected_shop,
     }
     if alert_type == "available-stock":
         batches = StockBatch.objects.filter(
@@ -670,19 +768,22 @@ def inventory_alert(request, alert_type):
             quantity_remaining__gt=0,
             expiry_date__gt=today,
             product__active=True,
+            product__medicine__active=True,
             shop_id__in=shop_ids,
         )
+        if selected_shop is not None:
+            batches = batches.filter(shop_id=selected_shop.pk)
         search = request.GET.get("q", "").strip()
         if search:
             batches = batches.filter(
-                Q(product__name__icontains=search)
-                | Q(product__sku__icontains=search)
+                Q(product__medicine__name__icontains=search)
+                | Q(product__medicine__sku__icontains=search)
                 | Q(batch_code__icontains=search)
             )
         context["batches"] = batches.values(
-            "product__name",
-            "product__sku",
-            "product__base_unit",
+            "product__medicine__name",
+            "product__medicine__sku",
+            "product__medicine__base_unit",
             "batch_code",
             "quantity_remaining",
             "expiry_date",
@@ -714,11 +815,13 @@ def inventory_alert(request, alert_type):
             quantity_remaining__gt=0,
             expiry_date__lte=today,
             shop_id__in=shop_ids,
+            product__active=True,
+            product__medicine__active=True,
         ).values(
             "id",
-            "product__name",
-            "product__sku",
-            "product__base_unit",
+            "product__medicine__name",
+            "product__medicine__sku",
+            "product__medicine__base_unit",
             "batch_code",
             "quantity_remaining",
             "expiry_date",
@@ -730,10 +833,12 @@ def inventory_alert(request, alert_type):
             quantity_remaining__gt=0,
             expiry_date__lte=today,
             shop_id__in=shop_ids,
+            product__active=True,
+            product__medicine__active=True,
         ).values(
-            "product__name",
-            "product__sku",
-            "product__base_unit",
+            "product__medicine__name",
+            "product__medicine__sku",
+            "product__medicine__base_unit",
             "batch_code",
             "quantity_remaining",
             "expiry_date",
@@ -747,10 +852,12 @@ def inventory_alert(request, alert_type):
             expiry_date__gt=today,
             expiry_date__lte=today + timedelta(days=14),
             shop_id__in=shop_ids,
+            product__active=True,
+            product__medicine__active=True,
         ).values(
-            "product__name",
-            "product__sku",
-            "product__base_unit",
+            "product__medicine__name",
+            "product__medicine__sku",
+            "product__medicine__base_unit",
             "batch_code",
             "quantity_remaining",
             "expiry_date",
@@ -764,10 +871,12 @@ def inventory_alert(request, alert_type):
             expiry_date__gte=today + timedelta(days=30),
             expiry_date__lte=today + timedelta(days=90),
             shop_id__in=shop_ids,
+            product__active=True,
+            product__medicine__active=True,
         ).values(
-            "product__name",
-            "product__sku",
-            "product__base_unit",
+            "product__medicine__name",
+            "product__medicine__sku",
+            "product__medicine__base_unit",
             "batch_code",
             "quantity_remaining",
             "expiry_date",
@@ -817,7 +926,7 @@ def expired_batch_action(request, batch_id):
     AuditLog.objects.create(
         actor=request.user,
         action=action,
-        details=f"{batch.product.name} batch {batch.batch_code}: {batch.get_status_display()}",
+        details=f"{batch.product.medicine.name} batch {batch.batch_code}: {batch.get_status_display()}",
     )
     messages.success(
         request, f"Batch {batch.batch_code} marked {batch.get_status_display().lower()}."
@@ -831,7 +940,12 @@ def product_list(request):
     return render(
         request,
         "management/products.html",
-        {"products": Product.objects.prefetch_related("batches")},
+        {
+            "medicines": Medicine.objects.prefetch_related(
+                "shop_products__shop",
+                "shop_products__batches",
+            )
+        },
     )
 
 
@@ -844,13 +958,14 @@ def shared_stock_list(request):
         quantity_remaining__gt=0,
         expiry_date__gt=timezone.localdate(),
         product__active=True,
+        product__medicine__active=True,
         shop_id__in=shop_ids,
-    ).select_related("product", "location", "shop")
+    ).select_related("product__medicine", "location", "shop")
     search = request.GET.get("q", "").strip()
     if search:
         batches = batches.filter(
-            Q(product__name__icontains=search)
-            | Q(product__sku__icontains=search)
+            Q(product__medicine__name__icontains=search)
+            | Q(product__medicine__sku__icontains=search)
             | Q(batch_code__icontains=search)
         )
     return render(
@@ -864,7 +979,7 @@ def shared_stock_list(request):
 def owner_stock_list(request):
     require_owner(request.user)
     batches = StockBatch.objects.select_related(
-        "product", "location", "received_by", "shop"
+        "product__medicine", "location", "received_by", "shop"
     )
     return render(request, "management/stock.html", {"batches": batches})
 
@@ -872,44 +987,73 @@ def owner_stock_list(request):
 @login_required
 def product_create(request):
     require_owner(request.user)
-    form = ProductForm(request.POST or None)
+    form = MedicineForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        product = form.save()
+        with transaction.atomic():
+            medicine = form.save()
+            for shop in Shop.objects.all():
+                ensure_shop_products(shop, [medicine])
         AuditLog.objects.create(
-            actor=request.user, action="product", details=f"Created product {product.name}"
+            actor=request.user,
+            action="product",
+            details=f"Added medicine {medicine.name} to the shop catalogs",
         )
-        messages.success(request, "Product and its three prices were saved.")
+        messages.success(request, f"{medicine.name} is now available in all shops.")
         return redirect("products")
-    return render(request, "management/form.html", {"form": form, "title": "Add a product"})
+    return render(
+        request,
+        "management/form.html",
+        {"form": form, "title": "Add medicine"},
+    )
 
 
 @login_required
 def product_edit(request, product_id):
     require_owner(request.user)
-    product = get_object_or_404(Product, pk=product_id)
-    form = ProductForm(request.POST or None, instance=product)
+    medicine = get_object_or_404(Medicine, pk=product_id)
+    form = MedicineForm(request.POST or None, instance=medicine)
     if request.method == "POST" and form.is_valid():
-        form.save()
-        AuditLog.objects.create(
-            actor=request.user, action="product", details=f"Updated product {product.name}"
+        medicine = form.save()
+        Product.objects.filter(medicine=medicine).update(
+            name=medicine.name,
+            sku=medicine.sku,
+            generic_name=medicine.generic_name,
+            base_unit=medicine.base_unit,
+            pack_unit=medicine.pack_unit,
+            units_per_pack=medicine.units_per_pack,
         )
-        messages.success(request, "Product pricing and details updated.")
+        AuditLog.objects.create(
+            actor=request.user,
+            action="product",
+            details=f"Updated medicine details for {medicine.name}",
+        )
+        messages.success(request, "Medicine details were updated across all shops.")
         return redirect("products")
-    return render(request, "management/form.html", {"form": form, "title": "Edit product"})
+    return render(
+        request,
+        "management/form.html",
+        {"form": form, "title": "Edit medicine"},
+    )
 
 
 @login_required
 @require_POST
 def product_delete(request, product_id):
     require_owner(request.user)
-    product = get_object_or_404(Product, pk=product_id)
-    if product.batches.exists() or product.sale_items.exists():
-        product.active = False
-        product.save(update_fields=["active"])
-        message = f"{product.name} was archived to preserve stock and sales history."
+    medicine = get_object_or_404(Medicine, pk=product_id)
+    shop_products = medicine.shop_products.all()
+    has_history = any(
+        product.batches.exists() or product.sale_items.exists()
+        for product in shop_products
+    )
+    if has_history:
+        shop_products.update(active=False)
+        medicine.active = False
+        medicine.save(update_fields=["active"])
+        message = f"{medicine.name} was archived to preserve stock and sales history."
     else:
-        message = f"{product.name} was deleted."
-        product.delete()
+        message = f"{medicine.name} was deleted."
+        medicine.delete()
     AuditLog.objects.create(
         actor=request.user,
         action="product",
@@ -927,16 +1071,19 @@ def stock_in(request):
     shops = accessible_shops(request.user)
     form = StockInForm(request.POST or None, owner=owner, shops=shops)
     if request.method == "POST" and form.is_valid():
-        batch = form.save(commit=False)
-        batch.received_by = request.user
         try:
             with transaction.atomic():
+                batch = form.save(commit=False)
+                batch.product.save()
+                batch.received_by = request.user
                 batch.save()
                 AuditLog.objects.create(
                     actor=request.user,
                     action="stock",
-                    details=f"Received {batch.quantity_received} {batch.product.base_unit}(s) "
-                    f"of {batch.product.name} (batch {batch.batch_code or 'no batch number'})",
+                    details=f"Received {batch.quantity_received} "
+                    f"{batch.product.medicine.base_unit}(s) of "
+                    f"{batch.product.medicine.name} at {batch.shop.name} "
+                    f"(batch {batch.batch_code or 'no batch number'})",
                 )
         except IntegrityError:
             form.add_error(
@@ -948,7 +1095,10 @@ def stock_in(request):
                 "management/form.html",
                 {"form": form, "title": "Receive stock"},
             )
-        messages.success(request, "Stock batch received into the shared inventory.")
+        messages.success(
+            request,
+            f"Stock batch received into {batch.shop.name}'s inventory.",
+        )
         return redirect("owner_stock_list" if owner else "management")
     return render(request, "management/form.html", {"form": form, "title": "Receive stock"})
 
@@ -956,7 +1106,9 @@ def stock_in(request):
 @login_required
 def stock_batch_edit(request, batch_id):
     require_owner(request.user)
-    batch = get_object_or_404(StockBatch.objects.select_related("product"), pk=batch_id)
+    batch = get_object_or_404(
+        StockBatch.objects.select_related("product__medicine"), pk=batch_id
+    )
     form = StockBatchEditForm(request.POST or None, instance=batch)
     if request.method == "POST" and form.is_valid():
         old_quantity = batch.quantity_remaining
@@ -964,7 +1116,7 @@ def stock_batch_edit(request, batch_id):
         AuditLog.objects.create(
             actor=request.user,
             action="stock",
-            details=f"Updated {updated_batch.product.name} batch "
+            details=f"Updated {updated_batch.product.medicine.name} batch "
             f"{updated_batch.batch_code or '(no batch number)'}; "
             f"remaining units {old_quantity} → {updated_batch.quantity_remaining}",
         )
@@ -973,7 +1125,7 @@ def stock_batch_edit(request, batch_id):
     return render(
         request,
         "management/form.html",
-        {"form": form, "title": f"Edit stock batch · {batch.product.name}"},
+        {"form": form, "title": f"Edit stock batch · {batch.product.medicine.name}"},
     )
 
 
@@ -981,9 +1133,11 @@ def stock_batch_edit(request, batch_id):
 @require_POST
 def stock_batch_delete(request, batch_id):
     require_owner(request.user)
-    batch = get_object_or_404(StockBatch.objects.select_related("product"), pk=batch_id)
+    batch = get_object_or_404(
+        StockBatch.objects.select_related("product__medicine"), pk=batch_id
+    )
     details = (
-        f"Deleted {batch.product.name} batch "
+        f"Deleted {batch.product.medicine.name} batch "
         f"{batch.batch_code or '(no batch number)'}"
     )
     if batch.sale_allocations.exists():

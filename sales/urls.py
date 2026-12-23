@@ -45,6 +45,12 @@ urlpatterns = [
         name="inventory_alert",
     ),
     path(
+        "admin-portal/shops/<int:shop_id>/stock/",
+        views.inventory_alert,
+        {"alert_type": "available-stock"},
+        name="shop_available_stock",
+    ),
+    path(
         "admin-portal/expired-batches/<int:batch_id>/action/",
         views.expired_batch_action,
         name="expired_batch_action",
@@ -96,6 +102,11 @@ urlpatterns = [
         name="staff_role_update",
     ),
     path("admin-portal/sales/", views.sales_report, name="sales_report"),
+    path(
+        "admin-portal/sales/<int:sale_id>/undo/",
+        views.sale_undo,
+        name="sale_undo",
+    ),
     path(
         "admin-portal/sales-history/print/",
         views.owner_print_sales_history,

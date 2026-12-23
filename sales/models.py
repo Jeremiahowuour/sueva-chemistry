@@ -72,8 +72,45 @@ class UserProfile(models.Model):
         return f"{self.user.get_username()} — {self.get_role_display()}"
 
 
-class Product(models.Model):
+class Medicine(models.Model):
     sku = models.CharField(max_length=32, unique=True)
+    name = models.CharField(max_length=160)
+    generic_name = models.CharField(max_length=160, blank=True)
+    base_unit = models.CharField(max_length=32, default="tablet")
+    pack_unit = models.CharField(max_length=32, default="box")
+    units_per_pack = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)]
+    )
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(units_per_pack__gte=1),
+                name="medicine_pack_units_positive",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.sku})"
+
+
+class Product(models.Model):
+    medicine = models.ForeignKey(
+        Medicine,
+        on_delete=models.CASCADE,
+        related_name="shop_products",
+    )
+    shop = models.ForeignKey(
+        Shop,
+        on_delete=models.PROTECT,
+        related_name="products",
+        default=default_shop,
+    )
+    sku = models.CharField(max_length=32)
     name = models.CharField(max_length=160)
     generic_name = models.CharField(max_length=160, blank=True)
     base_unit = models.CharField(max_length=32, default="tablet")
@@ -102,6 +139,10 @@ class Product(models.Model):
     class Meta:
         ordering = ["name"]
         constraints = [
+            models.UniqueConstraint(
+                fields=["shop", "sku"],
+                name="unique_shop_product_sku",
+            ),
             models.CheckConstraint(
                 condition=Q(units_per_pack__gte=1), name="product_pack_units_positive"
             ),
@@ -117,6 +158,7 @@ class Product(models.Model):
     @property
     def stock_units(self):
         total = self.batches.filter(
+            shop=self.shop,
             status=StockBatch.Status.ACTIVE,
             expiry_date__gt=timezone.localdate(),
         ).aggregate(
@@ -141,7 +183,55 @@ class Product(models.Model):
         return self.reorder_level
 
     def __str__(self):
-        return f"{self.name} ({self.sku})"
+        return f"{self.medicine.name} — {self.shop.name}"
+
+    def save(self, *args, **kwargs):
+        if not self.medicine_id:
+            self.medicine, _ = Medicine.objects.get_or_create(
+                sku=self.sku,
+                defaults={
+                    "name": self.name,
+                    "generic_name": self.generic_name,
+                    "base_unit": self.base_unit,
+                    "pack_unit": self.pack_unit,
+                    "units_per_pack": self.units_per_pack,
+                },
+            )
+        super().save(*args, **kwargs)
+
+
+def ensure_shop_products(shop, medicines=None):
+    medicines = medicines if medicines is not None else Medicine.objects.all()
+    for medicine in medicines:
+        template = medicine.shop_products.order_by("shop_id", "pk").first()
+        defaults = {
+            "sku": medicine.sku,
+            "name": medicine.name,
+            "generic_name": medicine.generic_name,
+            "base_unit": medicine.base_unit,
+            "pack_unit": medicine.pack_unit,
+            "units_per_pack": medicine.units_per_pack,
+            "buying_price": template.buying_price if template else Decimal("0.00"),
+            "retail_selling_price": (
+                template.retail_selling_price if template else Decimal("0.00")
+            ),
+            "wholesale_selling_price": (
+                template.wholesale_selling_price if template else Decimal("0.00")
+            ),
+            "minimum_wholesale_qty": (
+                template.minimum_wholesale_qty if template else 1
+            ),
+            "retail_safety_reserve": (
+                template.retail_safety_reserve if template else 0
+            ),
+            "reorder_level": template.reorder_level if template else 20,
+            "active": medicine.active,
+        }
+        Product.objects.get_or_create(
+            medicine=medicine,
+            shop=shop,
+            defaults=defaults,
+        )
 
 
 def default_stock_location():
@@ -238,6 +328,8 @@ class CustomerOrPatient(models.Model):
 
 
 class Sale(models.Model):
+    REVERSED_STATUS = "reversed"
+
     class Mode(models.TextChoices):
         RETAIL = "retail", "Retail"
         WHOLESALE = "wholesale", "Wholesale"

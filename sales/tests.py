@@ -6,8 +6,10 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.utils import timezone
 
-from .forms import StaffForm
+from .forms import StaffForm, StockInForm
 from .models import (
+    AuditLog,
+    Medicine,
     Product,
     Sale,
     SaleBatchAllocation,
@@ -16,7 +18,7 @@ from .models import (
     Shop,
     UserProfile,
 )
-from .services import complete_draft_sale, create_sale
+from .services import complete_draft_sale, create_sale, reverse_sale
 
 
 class SalesWorkflowTests(TestCase):
@@ -46,6 +48,25 @@ class SalesWorkflowTests(TestCase):
             buying_price_per_base_unit=Decimal("0.10"),
             received_by=self.user,
         )
+
+    def create_shop_product(self, shop, **overrides):
+        fields = {
+            "shop": shop,
+            "sku": self.product.sku,
+            "name": self.product.name,
+            "generic_name": self.product.generic_name,
+            "base_unit": self.product.base_unit,
+            "pack_unit": self.product.pack_unit,
+            "units_per_pack": self.product.units_per_pack,
+            "buying_price": self.product.buying_price,
+            "retail_selling_price": self.product.retail_selling_price,
+            "wholesale_selling_price": self.product.wholesale_selling_price,
+            "minimum_wholesale_qty": self.product.minimum_wholesale_qty,
+            "retail_safety_reserve": self.product.retail_safety_reserve,
+            "reorder_level": self.product.reorder_level,
+        }
+        fields.update(overrides)
+        return Product.objects.create(**fields)
 
     def test_wholesale_sale_deducts_pack_equivalent_and_snapshots_profit(self):
         sale = create_sale(
@@ -282,6 +303,7 @@ class SalesWorkflowTests(TestCase):
         self.assertNotIn("today_financials", dashboard.context["stats"])
         self.assertNotIn("month_financials", dashboard.context["stats"])
         self.assertNotIn("buying_price", dashboard.context)
+        self.assertNotIn("shop_stock_cards", dashboard.context)
         self.assertNotIn("profit", stats_response.json())
         self.assertNotIn("cost", stats_response.json())
         self.assertNotIn("today_financials", stats_response.json())
@@ -361,6 +383,101 @@ class SalesWorkflowTests(TestCase):
         self.assertEqual(financials["today_financials"]["profit"], "0.60")
         self.assertEqual(financials["month_financials"]["profit"], "0.60")
         self.assertEqual(financials["today_split"]["retail"]["profit"], "0.60")
+
+    def test_owner_can_undo_sale_and_restore_stock_to_original_fefo_batches_once(self):
+        earliest = StockBatch.objects.create(
+            product=self.product,
+            batch_code="UNDO-EARLY",
+            quantity_received=3,
+            quantity_remaining=3,
+            expiry_date=timezone.localdate() + timedelta(days=30),
+            buying_price_per_base_unit=Decimal("0.12"),
+            received_by=self.user,
+        )
+        sale = create_sale(
+            actor=self.user,
+            mode=Sale.Mode.RETAIL,
+            customer_name="",
+            customer_phone="",
+            lines=[(self.product.pk, 5)],
+        )
+        owner = get_user_model().objects.create_superuser(
+            username="undo-owner",
+            password="test-password",
+            email="undo-owner@example.com",
+        )
+        self.client.force_login(owner)
+
+        dashboard = self.client.get("/admin-portal/")
+        undo_response = self.client.post(f"/admin-portal/sales/{sale.pk}/undo/")
+        sale.refresh_from_db()
+        earliest.refresh_from_db()
+        self.batch.refresh_from_db()
+
+        self.assertContains(dashboard, "Recent sales · undo within 2 hours")
+        self.assertContains(dashboard, "Undo sale")
+        self.assertEqual(undo_response.status_code, 302)
+        self.assertEqual(sale.status, Sale.REVERSED_STATUS)
+        self.assertEqual(earliest.quantity_remaining, 3)
+        self.assertEqual(self.batch.quantity_remaining, 1000)
+        self.assertEqual(AuditLog.objects.filter(action="sale_reversed").count(), 1)
+
+        self.client.post(f"/admin-portal/sales/{sale.pk}/undo/")
+        earliest.refresh_from_db()
+        self.batch.refresh_from_db()
+        self.assertEqual(earliest.quantity_remaining, 3)
+        self.assertEqual(self.batch.quantity_remaining, 1000)
+        self.assertEqual(AuditLog.objects.filter(action="sale_reversed").count(), 1)
+
+    def test_sale_undo_is_owner_only_and_rejects_sales_over_two_hours(self):
+        sale = create_sale(
+            actor=self.user,
+            mode=Sale.Mode.RETAIL,
+            customer_name="",
+            customer_phone="",
+            lines=[(self.product.pk, 4)],
+        )
+        self.client.force_login(self.user)
+
+        forbidden = self.client.post(f"/admin-portal/sales/{sale.pk}/undo/")
+        with self.assertRaisesMessage(ValidationError, "within two hours"):
+            reverse_sale(
+                sale_id=sale.pk,
+                actor=self.user,
+                now=sale.created_at + timedelta(hours=2, seconds=1),
+            )
+        sale.refresh_from_db()
+        self.batch.refresh_from_db()
+
+        self.assertEqual(forbidden.status_code, 403)
+        self.assertEqual(sale.status, Sale.Status.COMPLETED)
+        self.assertEqual(self.batch.quantity_remaining, 996)
+        self.assertFalse(AuditLog.objects.filter(action="sale_reversed").exists())
+
+    def test_completed_draft_undo_window_starts_at_completion(self):
+        draft = create_sale(
+            actor=self.user,
+            mode=Sale.Mode.WHOLESALE,
+            customer_name="Rural Clinic",
+            customer_phone="0700000000",
+            lines=[(self.product.pk, 2)],
+            status=Sale.Status.DRAFT,
+        )
+        Sale.objects.filter(pk=draft.pk).update(
+            created_at=timezone.now() - timedelta(hours=3)
+        )
+        draft.refresh_from_db()
+        completed_sale = complete_draft_sale(sale=draft, actor=self.user)
+
+        reversed_sale = reverse_sale(
+            sale_id=completed_sale.pk,
+            actor=self.user,
+            now=timezone.now() + timedelta(minutes=1),
+        )
+
+        self.batch.refresh_from_db()
+        self.assertEqual(reversed_sale.status, Sale.REVERSED_STATUS)
+        self.assertEqual(self.batch.quantity_remaining, 1000)
 
     def test_manager_cannot_view_profit_alert_and_superuser_without_owner_role(self):
         manager = get_user_model().objects.create_user(
@@ -568,45 +685,138 @@ class SalesWorkflowTests(TestCase):
         self.assertIsNone(first.batch_code)
         self.assertIsNone(second.batch_code)
 
+    def test_stock_intake_uses_one_medicine_with_shop_specific_prices(self):
+        second_shop = Shop.objects.create(name="Independent Counter")
+        owner = get_user_model().objects.create_superuser(
+            username="intake-owner",
+            password="test-password",
+            email="intake-owner@example.com",
+        )
+        self.client.force_login(owner)
+
+        response = self.client.post(
+            "/admin-portal/stock-in/",
+            {
+                "medicine": self.product.medicine_id,
+                "shop": second_shop.pk,
+                "location": StockLocation.objects.get(name="Main Chemist").pk,
+                "batch_code": "SECOND-SHOP",
+                "expiry_date": (
+                    timezone.localdate() + timedelta(days=90)
+                ).isoformat(),
+                "quantity_received": 3,
+                "buying_price_per_base_unit": "0.15",
+                "retail_selling_price": "0.35",
+                "wholesale_selling_price": "22.00",
+                "reorder_level": 30,
+                "retail_safety_reserve": 4,
+            },
+        )
+        shop_product = Product.objects.get(
+            medicine=self.product.medicine,
+            shop=second_shop,
+        )
+        batch = StockBatch.objects.get(batch_code="SECOND-SHOP")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Medicine.objects.filter(sku=self.product.sku).count(), 1)
+        self.assertEqual(batch.product, shop_product)
+        self.assertEqual(shop_product.buying_price, Decimal("0.15"))
+        self.assertEqual(shop_product.retail_selling_price, Decimal("0.35"))
+        self.assertEqual(shop_product.wholesale_selling_price, Decimal("22.00"))
+        self.assertEqual(shop_product.reorder_level, 30)
+        self.assertEqual(shop_product.retail_safety_reserve, 4)
+
+    def test_stock_intake_rejects_unconfigured_prices_for_manager(self):
+        second_shop = Shop.objects.create(name="Unconfigured Counter")
+        form = StockInForm(
+            data={
+                "medicine": self.product.medicine_id,
+                "shop": second_shop.pk,
+                "location": StockLocation.objects.get(name="Main Chemist").pk,
+                "batch_code": "UNCONFIGURED",
+                "quantity_received": 3,
+                "expiry_date": (
+                    timezone.localdate() + timedelta(days=90)
+                ).isoformat(),
+            },
+            owner=False,
+            shops=Shop.objects.filter(is_active=True),
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("configure this shop", form.errors["medicine"][0])
+
     def test_owner_product_and_stock_creation_return_to_their_lists(self):
         owner = get_user_model().objects.create_superuser(
             username="redirect-owner",
             password="test-password",
             email="owner@example.com",
         )
+        second_shop = Shop.objects.create(name="Second Counter")
         location = StockLocation.objects.get(name="Main Chemist")
         self.client.force_login(owner)
 
+        medicine_form = self.client.get("/admin-portal/products/new/")
+        self.assertEqual(
+            list(medicine_form.context["form"].fields),
+            [
+                "name",
+                "sku",
+                "generic_name",
+                "base_unit",
+                "pack_unit",
+                "units_per_pack",
+            ],
+        )
         product_response = self.client.post(
             "/admin-portal/products/new/",
             {
-                "sku": "PARA-500",
                 "name": "Paracetamol 500mg",
+                "sku": "PARA-500",
                 "generic_name": "",
                 "base_unit": "tablet",
                 "pack_unit": "box",
                 "units_per_pack": 100,
-                "buying_price": "0.05",
-                "retail_selling_price": "0.10",
-                "wholesale_selling_price": "8.00",
-                "minimum_wholesale_qty": 1,
-                "retail_safety_reserve": 0,
-                "reorder_level": 20,
-                "active": "on",
             },
         )
         self.assertRedirects(product_response, "/admin-portal/products/")
+        medicine = Medicine.objects.get(sku="PARA-500")
+        self.assertSetEqual(
+            set(medicine.shop_products.values_list("shop_id", flat=True)),
+            {self.batch.shop_id, second_shop.pk},
+        )
+        stock_form = self.client.get("/admin-portal/stock-in/")
+        self.assertTrue(
+            {
+                "medicine",
+                "shop",
+                "batch_code",
+                "expiry_date",
+                "quantity_received",
+                "buying_price_per_base_unit",
+                "retail_selling_price",
+                "wholesale_selling_price",
+                "reorder_level",
+                "retail_safety_reserve",
+            }.issubset(stock_form.context["form"].fields)
+        )
+        self.assertContains(stock_form, "Minimum units to keep for walk-in retail")
 
         stock_response = self.client.post(
             "/admin-portal/stock-in/",
             {
-                "product": self.product.pk,
+                "medicine": self.product.medicine_id,
                 "shop": self.batch.shop_id,
                 "location": location.pk,
                 "batch_code": "",
                 "quantity_received": 20,
                 "expiry_date": (timezone.localdate() + timedelta(days=120)).isoformat(),
                 "buying_price_per_base_unit": "0.12",
+                "retail_selling_price": "0.30",
+                "wholesale_selling_price": "20.00",
+                "reorder_level": "25",
+                "retail_safety_reserve": "10",
             },
         )
         self.assertRedirects(stock_response, "/admin-portal/stock/")
@@ -616,8 +826,13 @@ class SalesWorkflowTests(TestCase):
 
     def test_shop_stock_and_sales_are_isolated_and_owner_can_switch_shops(self):
         second_shop = Shop.objects.create(name="Outpatient Counter")
+        second_product = self.create_shop_product(
+            second_shop,
+            name="Amoxicillin Clinic Pack",
+            retail_selling_price=Decimal("0.40"),
+        )
         second_batch = StockBatch.objects.create(
-            product=self.product,
+            product=second_product,
             shop=second_shop,
             batch_code="B-001",
             quantity_received=50,
@@ -626,6 +841,17 @@ class SalesWorkflowTests(TestCase):
             buying_price_per_base_unit=Decimal("0.12"),
             received_by=self.user,
         )
+        with self.assertRaisesMessage(
+            ValidationError, "selected product is no longer available"
+        ):
+            create_sale(
+                actor=self.user,
+                mode=Sale.Mode.RETAIL,
+                customer_name="",
+                customer_phone="",
+                lines=[(self.product.pk, 1)],
+                shop=second_shop,
+            )
         owner = get_user_model().objects.create_superuser(
             username="multi-shop-owner",
             password="test-password",
@@ -642,7 +868,7 @@ class SalesWorkflowTests(TestCase):
         sale_response = self.client.post(
             f"/sales/shops/{second_shop.pk}/retail/checkout/",
             {
-                "product_ids": [self.product.pk],
+                "product_ids": [second_product.pk],
                 "quantities": [5],
                 "payment_mode": Sale.PaymentMode.CASH,
                 "order_status": Sale.Status.COMPLETED,
@@ -656,12 +882,16 @@ class SalesWorkflowTests(TestCase):
         self.assertEqual(sale_response.status_code, 302)
         self.assertEqual(self.batch.quantity_remaining, 1000)
         self.assertEqual(second_batch.quantity_remaining, 45)
-        self.assertEqual(Sale.objects.get(shop=second_shop).items.get().quantity, 5)
+        second_sale_item = Sale.objects.get(shop=second_shop).items.get()
+        self.assertEqual(second_sale_item.quantity, 5)
+        self.assertEqual(second_sale_item.product, second_product)
+        self.assertEqual(second_sale_item.unit_price, Decimal("0.40"))
 
     def test_staff_is_limited_to_assigned_shops_and_sees_shop_scoped_stock(self):
         second_shop = Shop.objects.create(name="Ward Pharmacy")
+        second_product = self.create_shop_product(second_shop)
         StockBatch.objects.create(
-            product=self.product,
+            product=second_product,
             shop=second_shop,
             batch_code="WARD-01",
             quantity_received=7,
@@ -687,6 +917,7 @@ class SalesWorkflowTests(TestCase):
             assigned_dashboard.context["products"][0]["stock_units"], 7
         )
         self.assertEqual(wrong_shop_dashboard.status_code, 403)
+        self.assertContains(shared_stock, second_product.name)
         self.assertContains(shared_stock, "Ward Pharmacy")
         self.assertNotContains(shared_stock, "B-001")
 
@@ -697,8 +928,9 @@ class SalesWorkflowTests(TestCase):
             email="owner@example.com",
         )
         second_shop = Shop.objects.create(name="Theatre Dispensary")
+        second_product = self.create_shop_product(second_shop)
         StockBatch.objects.create(
-            product=self.product,
+            product=second_product,
             shop=second_shop,
             batch_code="THEATRE-1",
             quantity_received=10,
@@ -709,6 +941,8 @@ class SalesWorkflowTests(TestCase):
         self.client.force_login(owner)
 
         dashboard = self.client.get("/admin-portal/")
+        shop_stock = self.client.get(f"/admin-portal/shops/{second_shop.pk}/stock/")
+        stats_response = self.client.get("/admin-portal/stats.json")
         shop_page = self.client.get("/admin-portal/shops/")
         delete_response = self.client.post(
             f"/admin-portal/shops/{second_shop.pk}/delete/"
@@ -717,6 +951,27 @@ class SalesWorkflowTests(TestCase):
 
         self.assertContains(dashboard, "Active shops")
         self.assertContains(dashboard, "2", html=False)
+        shop_cards = {
+            shop["id"]: shop for shop in dashboard.context["shop_stock_cards"]
+        }
+        self.assertEqual(len(shop_cards), 2)
+        self.assertEqual(shop_cards[second_shop.pk]["available_units"], 10)
+        self.assertEqual(shop_cards[self.batch.shop_id]["available_units"], 1000)
+        self.assertContains(
+            dashboard,
+            f'href="/admin-portal/shops/{second_shop.pk}/stock/"',
+            html=False,
+        )
+        self.assertEqual(shop_stock.status_code, 200)
+        self.assertContains(shop_stock, "THEATRE-1")
+        self.assertNotContains(shop_stock, "B-001")
+        self.assertEqual(
+            {
+                row["id"]: row["available_units"]
+                for row in stats_response.json()["shop_stock"]
+            }[second_shop.pk],
+            10,
+        )
         self.assertEqual(shop_page.status_code, 200)
         self.assertContains(shop_page, "Theatre Dispensary")
         self.assertEqual(delete_response.status_code, 302)

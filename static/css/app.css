@@ -1767,6 +1767,48 @@ textarea:focus {
   width: 100%;
 }
 
+.undo-sales-panel {
+  margin-top: 18px;
+}
+
+.undo-sale-form {
+  margin: 0;
+}
+
+.undo-sale-button {
+  min-height: 34px;
+  padding: 7px 11px;
+  border: 1px solid #f1c8c3;
+  background: #fff7f6;
+  color: #a63e35;
+  font-size: 11px;
+}
+
+.undo-sale-button:hover {
+  border-color: #dfa29a;
+  background: #fff0ee;
+}
+
+.medicine-shop-list {
+  display: grid;
+  min-width: 250px;
+  gap: 8px;
+}
+
+.medicine-shop-row {
+  display: grid;
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px solid #e8eeea;
+  border-radius: 9px;
+  background: #f9fbf9;
+  font-size: 11px;
+}
+
+.medicine-shop-row strong {
+  color: #195c4b;
+}
+
 .shop-card-grid .empty-state {
   grid-column: 1 / -1;
 }

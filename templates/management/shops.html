@@ -2,7 +2,7 @@
 {% block title %}Shops · Sueva Enterprises{% endblock %}
 {% block content %}
 <div class="page-heading">
-  <div><p class="eyebrow">OWNER PORTAL</p><h1>Shops &amp; departments</h1><p class="muted">Manage physical shop locations. Each active shop has its own stock and sales workflow.</p></div>
+  <div><p class="eyebrow">OWNER PORTAL</p><h1>Shops &amp; departments</h1><p class="muted">Manage physical locations. Each shop has its own medicine catalog, prices, stock and sales.</p></div>
   <a class="button primary" href="{% url 'shop_create' %}">＋ Add shop</a>
 </div>
 <section class="shop-card-grid">
@@ -18,7 +18,7 @@
     <div class="shop-actions">
       {% if shop.is_active %}<a class="button primary" href="{% url 'shop_sales_mode' shop_id=shop.id mode='retail' %}">Open this shop</a>{% endif %}
       <a class="button secondary" href="{% url 'shop_edit' shop_id=shop.id %}">Edit</a>
-      {% if shop.name != "Main Chemist" %}<form method="post" action="{% url 'shop_delete' shop_id=shop.id %}" onsubmit="return confirm('Delete this shop? Locations with staff, stock or sales history will be deactivated instead.')">{% csrf_token %}<button class="button danger-button" type="submit">{% if shop.is_active %}Deactivate{% else %}Remove{% endif %}</button></form>{% endif %}
+      {% if shop.name != "Main Chemist" %}<form method="post" action="{% url 'shop_delete' shop_id=shop.id %}" onsubmit="return confirm('Delete this shop? Shops with products, staff, stock or sales history will be deactivated instead.')">{% csrf_token %}<button class="button danger-button" type="submit">{% if shop.is_active %}Deactivate{% else %}Remove{% endif %}</button></form>{% endif %}
     </div>
   </article>
   {% empty %}

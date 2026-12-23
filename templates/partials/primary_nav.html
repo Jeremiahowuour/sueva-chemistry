@@ -12,23 +12,23 @@
   {% elif role == "manager" %}
     <a class="nav-link{% if request.resolver_match.url_name == 'management' %} is-active{% endif %}" href="{% url 'management' %}">Overview</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'stock_in' %} is-active{% endif %}" href="{% url 'stock_in' %}">Receive stock</a>
-    <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shared stock</a>
+    <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shop stock</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_sale_history' %} is-active{% endif %}" href="{% url 'staff_sale_history' %}">History</a>
   {% elif role == "dual_sales" %}
     <a class="nav-link{% if request.resolver_match.kwargs.mode == 'retail' %} is-active{% endif %}" href="{% url 'sales_mode' mode='retail' %}">Retail</a>
     <a class="nav-link{% if request.resolver_match.kwargs.mode == 'wholesale' %} is-active{% endif %}" href="{% url 'sales_mode' mode='wholesale' %}">Wholesale</a>
-    <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shared stock</a>
+    <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shop stock</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_sale_history' %} is-active{% endif %}" href="{% url 'staff_sale_history' %}">History</a>
   {% elif role == "retail_cashier" %}
     <a class="nav-link{% if request.resolver_match.url_name == 'sales_mode' or request.resolver_match.url_name == 'shop_sales_mode' %} is-active{% endif %}" href="{% url 'sales_mode' mode='retail' %}">Retail sales</a>
-    <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shared stock</a>
+    <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shop stock</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_sale_history' %} is-active{% endif %}" href="{% url 'staff_sale_history' %}">History</a>
   {% elif role == "wholesale_clerk" %}
     <a class="nav-link{% if request.resolver_match.url_name == 'sales_mode' or request.resolver_match.url_name == 'shop_sales_mode' %} is-active{% endif %}" href="{% url 'sales_mode' mode='wholesale' %}">Wholesale sales</a>
-    <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shared stock</a>
+    <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shop stock</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_sale_history' %} is-active{% endif %}" href="{% url 'staff_sale_history' %}">History</a>
   {% else %}
-    <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shared stock</a>
+    <a class="nav-link{% if request.resolver_match.url_name == 'staff_overview' or request.resolver_match.url_name == 'shared_stock_list' %} is-active{% endif %}" href="{% url 'staff_overview' %}">Shop stock</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'staff_sale_history' %} is-active{% endif %}" href="{% url 'staff_sale_history' %}">History</a>
   {% endif %}
 {% endwith %}

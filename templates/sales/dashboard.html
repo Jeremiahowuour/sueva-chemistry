@@ -74,7 +74,7 @@
   </aside>
 </div>
 {% if mode == "wholesale" and drafts %}
-<section class="panel recent-panel"><div class="panel-head"><div><h2>Held draft orders</h2><p class="muted">Drafts do not reserve shared stock.</p></div></div>
+<section class="panel recent-panel"><div class="panel-head"><div><h2>Held draft orders</h2><p class="muted">Drafts do not reserve this shop's stock.</p></div></div>
   <div class="table-wrap"><table class="data-table"><thead><tr><th>Draft</th><th>Clinic / buyer</th><th>Phone</th><th>Quoted total</th><th></th></tr></thead><tbody>
     {% for draft in drafts %}<tr><td>#{{ draft.id }}</td><td>{{ draft.customer_name }}</td><td>{{ draft.customer_phone }}</td><td>{{ draft.total|floatformat:2 }}</td><td><form method="post" action="{% url 'draft_complete' sale_id=draft.id %}">{% csrf_token %}<button class="button secondary" type="submit">Complete packing</button></form></td></tr>{% endfor %}
   </tbody></table></div>

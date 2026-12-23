@@ -1,9 +1,33 @@
 {% extends "base.html" %}
-{% block title %}Medicines & pricing · Sueva Enterprises{% endblock %}
+{% block title %}Medicine catalog · Sueva Enterprises{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">OWNER PORTAL</p><h1>Medicines &amp; pricing</h1><p class="muted">One medicine record, one shared stock pool, pack rules and three prices.</p></div><div class="management-actions"><a class="button secondary" href="{% url 'stock_in' %}">＋ Receive stock</a><a class="button primary" href="{% url 'product_create' %}">Add medicine</a></div></div>
-<section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Medicine</th><th>Stock</th><th>Buying / base unit</th><th>Retail / base unit</th><th>Wholesale / pack</th><th>Wholesale minimum</th><th>Retail reserve</th><th>Status</th><th></th></tr></thead><tbody>
-{% for product in products %}<tr><td><strong>{{ product.name }}</strong><small class="block muted">{{ product.sku }}{% if product.generic_name %} · {{ product.generic_name }}{% endif %}</small></td><td>{{ product.stock_units }} {{ product.base_unit }}<small class="block muted">{{ product.units_per_pack }} {{ product.base_unit }} / {{ product.pack_unit }}</small></td><td>{{ product.buying_price|floatformat:2 }}</td><td>{{ product.retail_selling_price|floatformat:2 }}</td><td>{{ product.wholesale_selling_price|floatformat:2 }}</td><td>{{ product.minimum_wholesale_qty }} {{ product.pack_unit }}</td><td>{{ product.retail_safety_reserve }} {{ product.base_unit }}</td><td>{% if product.active %}<span class="status good">Active</span>{% else %}<span class="status neutral">Inactive</span>{% endif %}</td><td><div class="batch-actions"><a class="button secondary" href="{% url 'product_edit' product_id=product.id %}">Edit</a><form method="post" action="{% url 'product_delete' product_id=product.id %}" onsubmit="return confirm('Delete this medicine? Medicines with stock or sales history will be archived instead.')">{% csrf_token %}<button class="button danger-button" type="submit">{% if product.batches.exists or product.sale_items.exists %}Archive{% else %}Delete{% endif %}</button></form></div></td></tr>{% empty %}<tr><td colspan="9" class="empty-state">No products added yet. Create a medicine to set its prices.</td></tr>{% endfor %}
-</tbody></table></div></section>
+<div class="page-heading">
+  <div><p class="eyebrow">OWNER PORTAL</p><h1>Medicine catalog</h1><p class="muted">Add each medicine once. It is available for stock intake in every shop; prices and stock remain shop-specific.</p></div>
+  <div class="management-actions"><a class="button secondary" href="{% url 'stock_in' %}">＋ Receive stock</a><a class="button primary" href="{% url 'product_create' %}">Add medicine</a></div>
+</div>
+<section class="panel">
+  <div class="table-wrap"><table class="data-table"><thead><tr><th>Medicine</th><th>Pack details</th><th>Shop stock &amp; prices</th><th>Status</th><th></th></tr></thead><tbody>
+  {% for medicine in medicines %}
+  <tr>
+    <td><strong>{{ medicine.name }}</strong><small class="block muted">{{ medicine.sku }}{% if medicine.generic_name %} · {{ medicine.generic_name }}{% endif %}</small></td>
+    <td>{{ medicine.base_unit }} · {{ medicine.units_per_pack }} per {{ medicine.pack_unit }}</td>
+    <td>
+      <div class="medicine-shop-list">
+        {% for product in medicine.shop_products.all %}
+        <div class="medicine-shop-row">
+          <strong>{{ product.shop.name }}</strong>
+          <span>{{ product.stock_units }} {{ medicine.base_unit }} · Buy {{ product.buying_price|floatformat:2 }}</span>
+          <span>Retail {{ product.retail_selling_price|floatformat:2 }} · Wholesale {{ product.wholesale_selling_price|floatformat:2 }}</span>
+          <small class="muted">Reorder {{ product.reorder_level }} · Retail reserve {{ product.retail_safety_reserve }} {{ medicine.base_unit }}</small>
+        </div>
+        {% empty %}<span class="muted">No shop configuration yet.</span>{% endfor %}
+      </div>
+    </td>
+    <td>{% if medicine.active %}<span class="status good">Active</span>{% else %}<span class="status neutral">Archived</span>{% endif %}</td>
+    <td><div class="batch-actions"><a class="button secondary" href="{% url 'product_edit' product_id=medicine.id %}">Edit</a><form method="post" action="{% url 'product_delete' product_id=medicine.id %}" onsubmit="return confirm('Remove this medicine? Any shop records with stock or sales history will be archived instead.')">{% csrf_token %}<button class="button danger-button" type="submit">{% if medicine.active %}Archive / delete{% else %}Remove{% endif %}</button></form></div></td>
+  </tr>
+  {% empty %}<tr><td colspan="5" class="empty-state">No medicines added yet. Add a medicine once to make it available in every shop.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
 <a class="text-action back-link" href="{% url 'owner_stock_list' %}">View all stock batches →</a><a class="text-action back-link" href="{% url 'management' %}">← Back to management</a>
 {% endblock %}

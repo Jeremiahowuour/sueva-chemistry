@@ -126,18 +126,21 @@ def create_sale(
 
     for product_id, quantity in normalized_lines:
         product = Product.objects.select_for_update().filter(
-            pk=product_id, active=True
+            pk=product_id,
+            shop=shop,
+            active=True,
+            medicine__active=True,
         ).first()
         if product is None:
             raise ValidationError("A selected product is no longer available.")
         if mode == Sale.Mode.WHOLESALE and quantity < product.minimum_wholesale_qty:
             raise ValidationError(
-                f"Wholesale minimum for {product.name} is "
-                f"{product.minimum_wholesale_qty} {product.pack_unit}(s)."
+                f"Wholesale minimum for {product.medicine.name} is "
+                f"{product.minimum_wholesale_qty} {product.medicine.pack_unit}(s)."
             )
 
         quantity_base = quantity * (
-            product.units_per_pack if mode == Sale.Mode.WHOLESALE else 1
+            product.medicine.units_per_pack if mode == Sale.Mode.WHOLESALE else 1
         )
         if status == Sale.Status.COMPLETED:
             stock = _available_units(product, shop=shop)
@@ -155,14 +158,14 @@ def create_sale(
                     ),
                 )
                 available_quantity = (
-                    available_for_sale // product.units_per_pack
+                    available_for_sale // product.medicine.units_per_pack
                     if mode == Sale.Mode.WHOLESALE
                     else available_for_sale
                 )
                 raise ValidationError(
-                    f"Not enough unexpired stock for {product.name}. "
+                    f"Not enough unexpired stock for {product.medicine.name}. "
                     f"Available: {available_quantity} "
-                    f"{product.pack_unit if mode == Sale.Mode.WHOLESALE else product.base_unit}(s)."
+                    f"{product.medicine.pack_unit if mode == Sale.Mode.WHOLESALE else product.medicine.base_unit}(s)."
                 )
 
         price = (
@@ -174,11 +177,13 @@ def create_sale(
         sale_item = SaleItem.objects.create(
             sale=sale,
             product=product,
-            product_name=product.name,
+            product_name=product.medicine.name,
             quantity=quantity,
             quantity_base_units=quantity_base,
             sales_unit=(
-                product.pack_unit if mode == Sale.Mode.WHOLESALE else product.base_unit
+                product.medicine.pack_unit
+                if mode == Sale.Mode.WHOLESALE
+                else product.medicine.base_unit
             ),
             unit_price=price,
             buying_price_per_base_unit=Decimal("0.00"),
@@ -219,15 +224,24 @@ def complete_draft_sale(*, sale, actor):
     if not sale.shop.is_active:
         raise ValidationError("This shop is inactive; the draft cannot be completed.")
     for item in sale.items.select_related("product").all():
-        product = Product.objects.select_for_update().get(pk=item.product_id)
+        product = Product.objects.select_for_update().filter(
+            pk=item.product_id,
+            shop=sale.shop,
+            active=True,
+            medicine__active=True,
+        ).first()
+        if product is None:
+            raise ValidationError(
+                "A draft contains a medicine that does not belong to its shop."
+            )
         if not product.active:
             raise ValidationError(
-                f"{product.name} is inactive and cannot be sold from this draft."
+                f"{product.medicine.name} is inactive and cannot be sold from this draft."
             )
         if item.quantity < product.minimum_wholesale_qty:
             raise ValidationError(
-                f"Wholesale minimum for {product.name} is "
-                f"{product.minimum_wholesale_qty} {product.pack_unit}(s)."
+                f"Wholesale minimum for {product.medicine.name} is "
+                f"{product.minimum_wholesale_qty} {product.medicine.pack_unit}(s)."
             )
         quantity_base = item.quantity_base_units
         stock = _available_units(product, shop=sale.shop)
@@ -236,7 +250,7 @@ def complete_draft_sale(*, sale, actor):
             required_stock += product.retail_safety_reserve
         if required_stock > stock:
             raise ValidationError(
-                f"Not enough unexpired stock to complete {product.name}. "
+                f"Not enough unexpired stock to complete {product.medicine.name}. "
                 "The draft has not reserved stock."
             )
         cost, weighted_cost = _consume_batches(
@@ -254,6 +268,62 @@ def complete_draft_sale(*, sale, actor):
         actor=actor,
         action="sale",
         details=f"Completed draft {sale.mode} order #{sale.pk}",
+    )
+    return sale
+
+
+def sale_completed_at(sale):
+    if sale.mode == Sale.Mode.WHOLESALE:
+        completion = AuditLog.objects.filter(
+            action="sale",
+            details=f"Completed draft wholesale order #{sale.pk}",
+        ).order_by("-created_at").first()
+        if completion is not None:
+            return completion.created_at
+    return sale.created_at
+
+
+@transaction.atomic
+def reverse_sale(*, sale_id, actor, now=None):
+    now = now or timezone.now()
+    sale = Sale.objects.select_for_update().get(pk=sale_id)
+    if sale.status != Sale.Status.COMPLETED:
+        raise ValidationError("Only completed sales can be undone.")
+    completed_at = sale_completed_at(sale)
+    if completed_at > now or now - completed_at > timedelta(hours=2):
+        raise ValidationError("Sales can only be undone within two hours of checkout.")
+
+    items = list(sale.items.all())
+    if not items:
+        raise ValidationError("This sale has no recorded items and cannot be undone.")
+
+    for item in items:
+        allocations = list(
+            SaleBatchAllocation.objects.select_for_update()
+            .filter(sale_item=item)
+            .select_related("batch")
+        )
+        if sum(row.quantity_base_units for row in allocations) != item.quantity_base_units:
+            raise ValidationError(
+                "Stock allocation records are incomplete; this sale cannot be safely undone."
+            )
+        for allocation in allocations:
+            batch = allocation.batch
+            if batch.product_id != item.product_id or batch.shop_id != sale.shop_id:
+                raise ValidationError(
+                    "A stock allocation does not match this sale; it cannot be safely undone."
+                )
+            StockBatch.objects.filter(pk=batch.pk).update(
+                quantity_remaining=F("quantity_remaining")
+                + allocation.quantity_base_units
+            )
+
+    sale.status = Sale.REVERSED_STATUS
+    sale.save(update_fields=["status"])
+    AuditLog.objects.create(
+        actor=actor,
+        action="sale_reversed",
+        details=f"Undid sale #{sale.pk} — {sale.customer_name or 'Walk-in'}",
     )
     return sale
 
@@ -296,7 +366,7 @@ def sellable_products(mode, *, shop=None, today=None):
         batches__expiry_date__gt=today,
     )
     rows = (
-        Product.objects.filter(active=True)
+        Product.objects.filter(active=True, medicine__active=True, shop=shop)
         .annotate(
             stock_units=Coalesce(
                 Sum("batches__quantity_remaining", filter=stock_filter), Value(0)
@@ -304,11 +374,11 @@ def sellable_products(mode, *, shop=None, today=None):
         )
         .values(
             "id",
-            "name",
-            "sku",
-            "base_unit",
-            "pack_unit",
-            "units_per_pack",
+            "medicine__name",
+            "medicine__sku",
+            "medicine__base_unit",
+            "medicine__pack_unit",
+            "medicine__units_per_pack",
             "minimum_wholesale_qty",
             "retail_safety_reserve",
             "reorder_level",
@@ -318,6 +388,11 @@ def sellable_products(mode, *, shop=None, today=None):
     )
     products = []
     for row in rows:
+        row["name"] = row.pop("medicine__name")
+        row["sku"] = row.pop("medicine__sku")
+        row["base_unit"] = row.pop("medicine__base_unit")
+        row["pack_unit"] = row.pop("medicine__pack_unit")
+        row["units_per_pack"] = row.pop("medicine__units_per_pack")
         if row["stock_units"] <= 0:
             continue
         if (
@@ -351,20 +426,23 @@ def inventory_kpis(*, shop_ids=None, today=None):
     )
     if shop_ids is not None:
         stock_filter &= Q(batches__shop_id__in=shop_ids)
-    active_products = Product.objects.filter(active=True).annotate(
+    active_products = Product.objects.filter(active=True, medicine__active=True)
+    if shop_ids is not None:
+        active_products = active_products.filter(shop_id__in=shop_ids)
+    active_products = active_products.annotate(
         sellable_units=Coalesce(
             Sum("batches__quantity_remaining", filter=stock_filter), Value(0)
         )
     )
-    active_shop_ids = list(
-        Shop.objects.filter(is_active=True)
-        .filter(pk__in=shop_ids) if shop_ids is not None
-        else Shop.objects.filter(is_active=True)
-    )
+    active_shop_queryset = Shop.objects.filter(is_active=True)
+    if shop_ids is not None:
+        active_shop_queryset = active_shop_queryset.filter(pk__in=shop_ids)
+    active_shop_ids = list(active_shop_queryset.values_list("pk", flat=True))
     batch_queryset = StockBatch.objects.filter(
         status=StockBatch.Status.ACTIVE,
         expiry_date__gt=today,
         product__active=True,
+        product__medicine__active=True,
     )
     sale_queryset = Sale.objects.filter(
         status=Sale.Status.COMPLETED, created_at__date=today
@@ -411,7 +489,11 @@ def inventory_kpis(*, shop_ids=None, today=None):
             batches__expiry_date__gt=today,
         )
         low_stock_count += (
-            Product.objects.filter(active=True)
+            Product.objects.filter(
+                active=True,
+                medicine__active=True,
+                shop_id=shop_id,
+            )
             .annotate(
                 sellable_units=Coalesce(
                     Sum("batches__quantity_remaining", filter=shop_stock_filter),

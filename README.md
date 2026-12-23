@@ -1,6 +1,6 @@
 # Sueva Enterprises
 
-Django retail and wholesale sales dashboards, a shared batch-aware medicine inventory, and a role-gated management portal.
+Django retail and wholesale sales dashboards, one medicine catalog with shop-specific prices and inventory, and a role-gated management portal.
 
 ## Local setup
 
@@ -29,17 +29,19 @@ Role profiles are synchronized to Django Groups (`sueva:<role>`) and model permi
 
 ## Inventory and sales
 
-- Product setup stores buying cost, retail and wholesale prices, wholesale minimum packs, retail safety reserve, and reorder level.
+- Each medicine is added once to the global catalog and becomes selectable in every shop. Stock batches, buying costs, retail/wholesale prices, reorder levels and retail safety reserves remain shop-specific.
+- Medicine setup contains only the catalog identity and pack details. Owners enter the selected shop's cost, selling prices and stock thresholds on stock intake.
 - Batch intake records per-batch base-unit buying cost, expiry, and a stock location (default `Main Chemist`; locations can represent future departments).
 - Completed sales deduct unexpired active batches by FEFO. Batch allocations preserve actual cost for profit reports. Expiry on or before today is not sellable.
 - Wholesale requires buyer name and phone and respects both minimum order size and retail stock reserve. Held drafts do not reserve stock; completing a draft rechecks current stock and FEFO.
 - Retail supports Cash and M-Pesa. Wholesale also supports Credit.
 - The optional `CustomerOrPatient` foreign key is a hook for later hospital/customer records.
 - Management KPI cards link to filtered stock/sales views and refresh counts every 20 seconds via `/admin-portal/stats.json`. Profit fields are included only for Owner-role users.
-- Staff have shared read-only stock, expiry/low-stock alerts, and completed sales history at `/staff/overview/` and `/staff/sales-history/`. Only Owners can use the history print view; inventory cost and profit are excluded from shared pages.
+- Owners can undo completed sales from the management dashboard within two hours. Reversals restore each quantity to the exact batch used by FEFO, mark the sale as reversed, and write an audit event; drafts, already reversed sales, and expired undo windows are rejected.
+- Staff have read-only stock, expiry/low-stock alerts, and completed sales history for their assigned shops at `/staff/overview/` and `/staff/sales-history/`. Only Owners can use the history print view; inventory cost and profit are excluded from these pages.
 - Every staff account has a profile and password page at `/accounts/profile/` and `/accounts/password/`. Owners can create, edit, deactivate, or delete staff and manage product and batch records from the Management Portal.
 - Batch numbers are optional. Products created by an Owner return to the medicine list; stock received by an Owner returns to the stock batch list.
-- Owners can create, edit, and deactivate/delete physical shops from **Management → Shops**. Stock and sales are scoped to a shop; Owners can sell at any active shop, while staff can only use shops assigned to their profile. Existing records remain with the default **Main Chemist** shop.
+- Owners can create, edit, and deactivate/delete physical shops from **Management → Shops**. Products, stock, and sales are scoped to a shop; Owners can sell at any active shop, while staff can only use shops assigned to their profile. A shop's address is separate; internal stock/department locations remain configurable stock-location records.
 
 ## Database upgrade
 
@@ -50,6 +52,12 @@ The checked-in migrations are additive and preserve existing rows:
 - `0004` makes stock batch numbers optional without changing existing batch identifiers.
 - `0005` creates profiles for existing accounts that do not yet have one, assigning existing superusers to Owner and other accounts to Retail Cashier.
 - `0006` adds physical shops and shop assignments, placing existing stock and sales in **Main Chemist** and assigning existing staff there.
+- `0007` gives products a shop, clones existing products only for shops with stock or sales, and updates those existing batch/sale-item references to the matching shop copy without deleting product, batch, or sale records.
+- `0008` creates one global medicine record per SKU and keeps shop-specific product/price records. Existing product, batch and sale rows are retained; shop records are added where needed so each medicine can be selected in every shop.
+
+The sale-undo feature uses the existing sale status column and batch-allocation records; it requires no new migration.
+
+Migrations `0007` and `0008` have not been run against the configured or hosted database. Back up the production database before applying them; they create shop-specific product/catalog rows and update references where needed, but do not delete existing product, batch, or sale records.
 
 On an existing database, back it up and run:
 

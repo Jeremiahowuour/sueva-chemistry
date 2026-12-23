@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Shared stock · Sueva Enterprises{% endblock %}
+{% block title %}Shop stock · Sueva Enterprises{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">STAFF WORKSPACE</p><h1>Shared stock &amp; alerts</h1><p class="muted">Read-only inventory and sales activity shared with the whole team · {{ today|date:"d M Y" }}</p></div><a class="button secondary" href="{% url 'staff_sale_history' %}">View sale history →</a></div>
+<div class="page-heading"><div><p class="eyebrow">STAFF WORKSPACE</p><h1>Shop stock &amp; alerts</h1><p class="muted">Read-only inventory and sales activity for your assigned shops · {{ today|date:"d M Y" }}</p></div><a class="button secondary" href="{% url 'staff_sale_history' %}">View sale history →</a></div>
 <section class="metric-grid alert-grid" data-stats-url="{% url 'staff_shared_stats' %}">
   <a class="metric-card alert-card" href="{% url 'shared_stock_list' %}"><span class="metric-label">Available stock</span><strong><span data-stat="available_units">{{ stats.available_units }}</span> <small>units</small></strong><small><span data-stat="available_products">{{ stats.available_products }}</span> active products</small></a>
   <a class="metric-card alert-card" href="{% url 'inventory_alert' alert_type='sold-today' %}"><span class="metric-label">Today's sold stock</span><strong><span data-stat="sold_units">{{ stats.sold_units }}</span> <small>units</small></strong><small>Retail <span data-stat="sold_retail_units">{{ stats.sold_retail_units }}</span> · Wholesale <span data-stat="sold_wholesale_units">{{ stats.sold_wholesale_units }}</span></small></a>
@@ -34,7 +34,7 @@
         if (Object.prototype.hasOwnProperty.call(stats, key)) node.textContent = stats[key];
       });
     } catch (error) {
-      console.error("Could not refresh shared stock statistics.", error);
+      console.error("Could not refresh assigned-shop stock statistics.", error);
     }
   };
   window.setInterval(refresh, 20000);
