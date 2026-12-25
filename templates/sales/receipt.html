@@ -7,7 +7,7 @@
   <div class="receipt-meta"><span>Invoice <strong>#{{ sale.id }}</strong></span><span>Shop: {{ sale.shop.name }}</span><span>{{ sale.created_at|date:"d M Y, H:i" }}</span><span>Served by {{ sale.sold_by_name }}</span><span>{{ sale.payment_mode }}</span>{% if sale.status == "draft" %}<strong class="status warning">Draft · no stock reserved</strong>{% endif %}</div>
   {% if sale.customer_name %}<div class="customer-summary"><strong>{{ sale.customer_name }}</strong>{% if sale.customer_phone %}<span>{{ sale.customer_phone }}</span>{% endif %}</div>{% endif %}
   <table class="data-table"><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th class="align-right">Amount</th></tr></thead><tbody>
-    {% for item in sale.lines %}<tr><td>{{ item.product_name }}</td><td>{{ item.quantity }} {{ item.sales_unit }}</td><td>{{ item.unit_price|floatformat:2 }}</td><td class="align-right">{{ item.revenue|floatformat:2 }}</td></tr>{% endfor %}
+    {% for item in sale.lines %}<tr><td>{{ item.product_name }}</td><td>{{ item.quantity }} {{ item.sales_unit }}</td><td>{{ item.unit_price|floatformat:"-6" }}</td><td class="align-right">{{ item.revenue|floatformat:2 }}</td></tr>{% endfor %}
   </tbody><tfoot><tr><th colspan="3">Total</th><th class="align-right">{{ sale.total|floatformat:2 }}</th></tr></tfoot></table>
   {% if sale.mode == "wholesale" %}<p class="receipt-note">Please verify quantities and batch expiry on delivery. Thank you for your business.</p>{% else %}<p class="receipt-note">Thank you. Get well soon.</p>{% endif %}
 </article>

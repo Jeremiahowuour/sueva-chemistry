@@ -42,15 +42,17 @@
       </div>
       <div class="table-wrap">
         <table class="data-table sale-table">
-          <thead><tr><th>Medicine</th><th>Qty ({% if mode == "wholesale" %}packs{% else %}units{% endif %})</th><th>Price</th><th></th></tr></thead>
+          <thead><tr><th>Medicine</th><th>Qty (units)</th><th>Price per unit</th><th>Line payable</th><th></th></tr></thead>
           <tbody id="sale-lines">
             <tr class="sale-row">
-              <td><select name="product_ids" class="product-select" required><option value="">Choose medicine</option>{% for product in products %}<option value="{{ product.id }}" data-price="{{ product.unit_price }}" data-unit="{% if mode == 'wholesale' %}{{ product.pack_unit }}{% else %}{{ product.base_unit }}{% endif %}" data-stock="{% if mode == 'wholesale' %}{{ product.available_wholesale_packs }}{% else %}{{ product.stock_units }}{% endif %}" data-minimum="{{ product.minimum_wholesale_qty }}">{{ product.name }} · {{ product.stock_units }} {{ product.base_unit }} in stock</option>{% endfor %}</select></td>
+              <td><select name="product_ids" class="product-select" required><option value="">Choose medicine</option>{% for product in products %}<option value="{{ product.id }}" data-price="{{ product.unit_price }}" data-unit="{{ product.base_unit }}" data-stock="{% if mode == 'wholesale' %}{{ product.available_wholesale_units }}{% else %}{{ product.stock_units }}{% endif %}" data-minimum="{% if mode == 'wholesale' %}{{ product.minimum_wholesale_units }}{% else %}1{% endif %}">{{ product.name }} · {{ product.stock_units }} {{ product.base_unit }} in stock</option>{% endfor %}</select></td>
               <td><input name="quantities" class="quantity-input" type="number" min="1" value="1" required></td>
               <td class="price-cell">—</td>
+              <td class="line-total">—</td>
               <td><button class="remove-row" type="button" aria-label="Remove item" disabled>×</button></td>
             </tr>
           </tbody>
+          <tfoot><tr><th colspan="3" class="align-right">Payable total</th><th id="payable-total">0.00</th><th></th></tr></tfoot>
         </table>
       </div>
       <button class="text-action" type="button" id="add-line">＋ Add another medicine</button>
@@ -92,24 +94,47 @@
 (() => {
   const body = document.getElementById("sale-lines");
   const mode = "{{ mode }}";
+  const payableTotal = document.getElementById("payable-total");
+  const formatAmount = (amount) => amount.toFixed(2);
+  const formatUnitPrice = (price) => Number(price).toFixed(6).replace(/\.?0+$/, "");
+  const updateTotal = () => {
+    const total = [...body.querySelectorAll(".line-total")]
+      .reduce((sum, cell) => sum + Number(cell.dataset.amount || 0), 0);
+    payableTotal.textContent = formatAmount(total);
+  };
   const updateRow = (row) => {
     const select = row.querySelector(".product-select");
     const option = select.options[select.selectedIndex];
-    const price = option.dataset.price;
+    const price = Number(option.dataset.price || 0);
     const unit = option.dataset.unit;
     const stock = option.dataset.stock;
     const minimum = Number(option.dataset.minimum || 1);
-    row.querySelector(".price-cell").textContent = price ? `${price} / ${unit} · ${stock} available` : "—";
+    row.querySelector(".price-cell").textContent = select.value ? `${formatUnitPrice(price)} / ${unit} · ${stock} available` : "—";
     const quantity = row.querySelector(".quantity-input");
     quantity.max = stock || "";
     quantity.min = mode === "wholesale" && select.value ? minimum : 1;
-    quantity.value = quantity.min;
+    if (Number(quantity.value) < Number(quantity.min)) {
+      quantity.value = quantity.min;
+    }
+    updateLineTotal(row, price);
+  };
+  const updateLineTotal = (row, knownPrice) => {
+    const select = row.querySelector(".product-select");
+    const price = knownPrice ?? Number(select.options[select.selectedIndex].dataset.price || 0);
+    const quantity = Number(row.querySelector(".quantity-input").value || 0);
+    const amount = select.value ? price * quantity : 0;
+    const cell = row.querySelector(".line-total");
+    cell.dataset.amount = String(amount);
+    cell.textContent = select.value ? formatAmount(amount) : "—";
+    updateTotal();
   };
   const bind = (row) => {
     row.querySelector(".product-select").addEventListener("change", () => updateRow(row));
+    row.querySelector(".quantity-input").addEventListener("input", () => updateLineTotal(row));
     row.querySelector(".remove-row").addEventListener("click", () => {
       row.remove();
       body.querySelectorAll(".remove-row").forEach((button) => button.disabled = body.children.length === 1);
+      updateTotal();
     });
   };
   bind(body.querySelector(".sale-row"));
@@ -120,6 +145,8 @@
     row.querySelector(".quantity-input").min = 1;
     row.querySelector(".quantity-input").removeAttribute("max");
     row.querySelector(".price-cell").textContent = "—";
+    row.querySelector(".line-total").textContent = "—";
+    row.querySelector(".line-total").dataset.amount = "0";
     row.querySelector(".remove-row").disabled = false;
     body.appendChild(row);
     body.querySelectorAll(".remove-row").forEach((button) => button.disabled = body.children.length === 1);

@@ -125,7 +125,10 @@ class Product(models.Model):
         max_digits=10, decimal_places=2, validators=[MinValueValidator(0)]
     )
     wholesale_selling_price = models.DecimalField(
-        max_digits=10, decimal_places=2, validators=[MinValueValidator(0)]
+        max_digits=12,
+        decimal_places=6,
+        validators=[MinValueValidator(0)],
+        verbose_name="Wholesale selling price per unit",
     )
     minimum_wholesale_qty = models.PositiveIntegerField(
         default=1, validators=[MinValueValidator(1)]
@@ -394,7 +397,7 @@ class SaleItem(models.Model):
     quantity = models.PositiveIntegerField()
     quantity_base_units = models.PositiveIntegerField()
     sales_unit = models.CharField(max_length=32)
-    unit_price = models.DecimalField(max_digits=10, decimal_places=2)
+    unit_price = models.DecimalField(max_digits=12, decimal_places=6)
     buying_price_per_base_unit = models.DecimalField(max_digits=10, decimal_places=2)
     revenue = models.DecimalField(max_digits=12, decimal_places=2)
     cost = models.DecimalField(max_digits=12, decimal_places=2)

@@ -92,9 +92,10 @@ class StockInForm(forms.Form):
     wholesale_selling_price = forms.DecimalField(
         required=False,
         min_value=0,
-        max_digits=10,
-        decimal_places=2,
-        label="Wholesale selling price",
+        max_digits=12,
+        decimal_places=6,
+        label="Wholesale selling price per unit",
+        help_text="Wholesale selling price per smallest unit.",
     )
     reorder_level = forms.IntegerField(required=False, min_value=0)
     retail_safety_reserve = forms.IntegerField(

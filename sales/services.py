@@ -1,6 +1,6 @@
 from collections import defaultdict
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -133,15 +133,16 @@ def create_sale(
         ).first()
         if product is None:
             raise ValidationError("A selected product is no longer available.")
-        if mode == Sale.Mode.WHOLESALE and quantity < product.minimum_wholesale_qty:
+        minimum_quantity = product.minimum_wholesale_qty
+        if mode == Sale.Mode.WHOLESALE:
+            minimum_quantity *= product.medicine.units_per_pack
+        if mode == Sale.Mode.WHOLESALE and quantity < minimum_quantity:
             raise ValidationError(
                 f"Wholesale minimum for {product.medicine.name} is "
-                f"{product.minimum_wholesale_qty} {product.medicine.pack_unit}(s)."
+                f"{minimum_quantity} {product.medicine.base_unit}(s)."
             )
 
-        quantity_base = quantity * (
-            product.medicine.units_per_pack if mode == Sale.Mode.WHOLESALE else 1
-        )
+        quantity_base = quantity
         if status == Sale.Status.COMPLETED:
             stock = _available_units(product, shop=shop)
             required_stock = quantity_base
@@ -157,15 +158,11 @@ def create_sale(
                         else 0
                     ),
                 )
-                available_quantity = (
-                    available_for_sale // product.medicine.units_per_pack
-                    if mode == Sale.Mode.WHOLESALE
-                    else available_for_sale
-                )
+                available_quantity = available_for_sale
                 raise ValidationError(
                     f"Not enough unexpired stock for {product.medicine.name}. "
                     f"Available: {available_quantity} "
-                    f"{product.medicine.pack_unit if mode == Sale.Mode.WHOLESALE else product.medicine.base_unit}(s)."
+                    f"{product.medicine.base_unit}(s)."
                 )
 
         price = (
@@ -173,18 +170,16 @@ def create_sale(
             if mode == Sale.Mode.WHOLESALE
             else product.retail_selling_price
         )
-        revenue = Decimal(quantity) * price
+        revenue = (Decimal(quantity) * price).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
         sale_item = SaleItem.objects.create(
             sale=sale,
             product=product,
             product_name=product.medicine.name,
             quantity=quantity,
             quantity_base_units=quantity_base,
-            sales_unit=(
-                product.medicine.pack_unit
-                if mode == Sale.Mode.WHOLESALE
-                else product.medicine.base_unit
-            ),
+            sales_unit=product.medicine.base_unit,
             unit_price=price,
             buying_price_per_base_unit=Decimal("0.00"),
             revenue=revenue,
@@ -238,10 +233,16 @@ def complete_draft_sale(*, sale, actor):
             raise ValidationError(
                 f"{product.medicine.name} is inactive and cannot be sold from this draft."
             )
-        if item.quantity < product.minimum_wholesale_qty:
+        minimum_quantity = (
+            product.minimum_wholesale_qty * product.medicine.units_per_pack
+        )
+        if (
+            sale.mode == Sale.Mode.WHOLESALE
+            and item.quantity_base_units < minimum_quantity
+        ):
             raise ValidationError(
                 f"Wholesale minimum for {product.medicine.name} is "
-                f"{product.minimum_wholesale_qty} {product.medicine.pack_unit}(s)."
+                f"{minimum_quantity} {product.medicine.base_unit}(s)."
             )
         quantity_base = item.quantity_base_units
         stock = _available_units(product, shop=sale.shop)
@@ -399,19 +400,18 @@ def sellable_products(mode, *, shop=None, today=None):
             mode == Sale.Mode.WHOLESALE
             and (
                 row["stock_units"] < row["retail_safety_reserve"]
-                or (
-                    row["stock_units"] - row["retail_safety_reserve"]
-                )
-                // row["units_per_pack"]
-                < row["minimum_wholesale_qty"]
+                or row["stock_units"] - row["retail_safety_reserve"]
+                < row["minimum_wholesale_qty"] * row["units_per_pack"]
             )
         ):
             continue
         row["stock_packs"] = row["stock_units"] // row["units_per_pack"]
-        row["available_wholesale_packs"] = max(
+        row["available_wholesale_units"] = max(
             0,
-            (row["stock_units"] - row["retail_safety_reserve"])
-            // row["units_per_pack"],
+            row["stock_units"] - row["retail_safety_reserve"],
+        )
+        row["minimum_wholesale_units"] = (
+            row["minimum_wholesale_qty"] * row["units_per_pack"]
         )
         row["unit_price"] = row.pop(price_field)
         products.append(row)

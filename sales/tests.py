@@ -37,7 +37,7 @@ class SalesWorkflowTests(TestCase):
             units_per_pack=100,
             buying_price=Decimal("0.10"),
             retail_selling_price=Decimal("0.25"),
-            wholesale_selling_price=Decimal("18.00"),
+            wholesale_selling_price=Decimal("0.18"),
         )
         self.batch = StockBatch.objects.create(
             product=self.product,
@@ -68,21 +68,25 @@ class SalesWorkflowTests(TestCase):
         fields.update(overrides)
         return Product.objects.create(**fields)
 
-    def test_wholesale_sale_deducts_pack_equivalent_and_snapshots_profit(self):
+    def test_wholesale_sale_uses_unit_price_quantity_and_actual_profit(self):
         sale = create_sale(
             actor=self.user,
             mode=Sale.Mode.WHOLESALE,
             customer_name="Rural Clinic",
             customer_phone="0700000000",
-            lines=[(self.product.pk, 5)],
+            lines=[(self.product.pk, 100)],
         )
 
         self.batch.refresh_from_db()
         item = sale.items.get()
-        self.assertEqual(self.batch.quantity_remaining, 500)
-        self.assertEqual(item.quantity_base_units, 500)
-        self.assertEqual(item.revenue, Decimal("90.00"))
-        self.assertEqual(item.cost, Decimal("50.00"))
+        self.assertEqual(self.batch.quantity_remaining, 900)
+        self.assertEqual(item.quantity, 100)
+        self.assertEqual(item.quantity_base_units, 100)
+        self.assertEqual(item.sales_unit, "capsule")
+        self.assertEqual(item.unit_price, Decimal("0.180000"))
+        self.assertEqual(item.revenue, Decimal("18.00"))
+        self.assertEqual(item.cost, Decimal("10.00"))
+        self.assertEqual(sale.profit, Decimal("8.00"))
 
     def test_retail_sale_deducts_exact_units_and_uses_retail_price(self):
         sale = create_sale(
@@ -155,15 +159,15 @@ class SalesWorkflowTests(TestCase):
                 mode=Sale.Mode.WHOLESALE,
                 customer_name="Clinic",
                 customer_phone="0700000000",
-                lines=[(self.product.pk, 1)],
+                lines=[(self.product.pk, 100)],
             )
-        with self.assertRaisesMessage(ValidationError, "Available: 8 box(s)"):
+        with self.assertRaisesMessage(ValidationError, "Available: 800 capsule(s)"):
             create_sale(
                 actor=self.user,
                 mode=Sale.Mode.WHOLESALE,
                 customer_name="Clinic",
                 customer_phone="0700000000",
-                lines=[(self.product.pk, 9)],
+                lines=[(self.product.pk, 801)],
             )
         self.batch.refresh_from_db()
         self.assertEqual(self.batch.quantity_remaining, 1000)
@@ -175,7 +179,7 @@ class SalesWorkflowTests(TestCase):
             mode=Sale.Mode.WHOLESALE,
             customer_name="Rural Clinic",
             customer_phone="0700000000",
-            lines=[(self.product.pk, 3)],
+            lines=[(self.product.pk, 300)],
             status=Sale.Status.DRAFT,
         )
         self.batch.refresh_from_db()
@@ -195,7 +199,7 @@ class SalesWorkflowTests(TestCase):
             mode=Sale.Mode.WHOLESALE,
             customer_name="Rural Clinic",
             customer_phone="0700000000",
-            lines=[(self.product.pk, 15)],
+            lines=[(self.product.pk, 1500)],
             status=Sale.Status.DRAFT,
         )
         self.batch.refresh_from_db()
@@ -257,7 +261,7 @@ class SalesWorkflowTests(TestCase):
         )
         self.assertEqual(self.client.get("/sales/retail/").status_code, 403)
 
-    def test_wholesale_dashboard_exposes_only_wholesale_price_and_pack_quantity(self):
+    def test_wholesale_dashboard_exposes_only_wholesale_unit_price_and_quantity(self):
         self.profile.role = UserProfile.Role.WHOLESALE_CLERK
         self.profile.save()
         self.client.force_login(self.user)
@@ -265,10 +269,12 @@ class SalesWorkflowTests(TestCase):
         response = self.client.get("/sales/wholesale/")
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-price="18.00"')
+        self.assertContains(response, 'data-price="0.180000"')
         self.assertNotContains(response, "0.25")
         self.assertNotContains(response, "0.10")
-        self.assertEqual(response.context["products"][0]["available_wholesale_packs"], 10)
+        self.assertContains(response, "Qty (units)")
+        self.assertContains(response, "Payable total")
+        self.assertEqual(response.context["products"][0]["available_wholesale_units"], 1000)
 
     def test_dual_cashier_can_switch_but_cannot_open_management(self):
         self.profile.role = UserProfile.Role.DUAL_SALES

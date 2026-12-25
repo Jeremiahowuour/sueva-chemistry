@@ -33,7 +33,8 @@ Role profiles are synchronized to Django Groups (`sueva:<role>`) and model permi
 - Medicine setup contains only the catalog identity and pack details. Owners enter the selected shop's cost, selling prices and stock thresholds on stock intake.
 - Batch intake records per-batch base-unit buying cost, expiry, and a stock location (default `Main Chemist`; locations can represent future departments).
 - Completed sales deduct unexpired active batches by FEFO. Batch allocations preserve actual cost for profit reports. Expiry on or before today is not sellable.
-- Wholesale requires buyer name and phone and respects both minimum order size and retail stock reserve. Held drafts do not reserve stock; completing a draft rechecks current stock and FEFO.
+- Retail and wholesale quantities and selling prices are both per base unit. The payable total updates as staff select medicines and quantities; buying cost and profit remain owner-only.
+- Wholesale requires buyer name and phone and respects the configured minimum pack count (converted to base units) and retail stock reserve. Held drafts do not reserve stock; completing a draft rechecks current stock and FEFO.
 - Retail supports Cash and M-Pesa. Wholesale also supports Credit.
 - The optional `CustomerOrPatient` foreign key is a hook for later hospital/customer records.
 - Management KPI cards link to filtered stock/sales views and refresh counts every 20 seconds via `/admin-portal/stats.json`. Profit fields are included only for Owner-role users.
@@ -54,10 +55,11 @@ The checked-in migrations are additive and preserve existing rows:
 - `0006` adds physical shops and shop assignments, placing existing stock and sales in **Main Chemist** and assigning existing staff there.
 - `0007` gives products a shop, clones existing products only for shops with stock or sales, and updates those existing batch/sale-item references to the matching shop copy without deleting product, batch, or sale records.
 - `0008` creates one global medicine record per SKU and keeps shop-specific product/price records. Existing product, batch and sale rows are retained; shop records are added where needed so each medicine can be selected in every shop.
+- `0009` converts each shop's stored wholesale pack price to a per-base-unit price and expands per-unit price precision. It retains historical sale lines and stock records.
 
 The sale-undo feature uses the existing sale status column and batch-allocation records; it requires no new migration.
 
-Migrations `0007` and `0008` have not been run against the configured or hosted database. Back up the production database before applying them; they create shop-specific product/catalog rows and update references where needed, but do not delete existing product, batch, or sale records.
+Migrations `0007` through `0009` have not been run against the configured or hosted database. Back up the production database before applying them; they create shop-specific product/catalog rows, update references where needed, and convert saved wholesale prices, but do not delete existing product, batch, or sale records.
 
 On an existing database, back it up and run:
 
