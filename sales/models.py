@@ -185,6 +185,28 @@ class Product(models.Model):
     def low_stock_threshold(self):
         return self.reorder_level
 
+    @property
+    def pricing_issues(self):
+        issues = []
+        for batch in self.batches.filter(
+            status=StockBatch.Status.ACTIVE,
+            quantity_remaining__gt=0,
+            expiry_date__gt=timezone.localdate(),
+        ).order_by("expiry_date", "id"):
+            if batch.buying_price_per_base_unit > self.retail_selling_price:
+                issues.append(
+                    f"Batch {batch.batch_code or batch.pk}: cost "
+                    f"{batch.buying_price_per_base_unit} exceeds retail "
+                    f"{self.retail_selling_price}"
+                )
+            if batch.buying_price_per_base_unit > self.wholesale_selling_price:
+                issues.append(
+                    f"Batch {batch.batch_code or batch.pk}: cost "
+                    f"{batch.buying_price_per_base_unit} exceeds wholesale "
+                    f"{self.wholesale_selling_price}"
+                )
+        return list(dict.fromkeys(issues))
+
     def __str__(self):
         return f"{self.medicine.name} — {self.shop.name}"
 
@@ -387,7 +409,7 @@ class Sale(models.Model):
     def profit(self):
         revenue = self.items.aggregate(total=Sum("revenue"))["total"] or Decimal("0.00")
         cost = self.items.aggregate(total=Sum("cost"))["total"] or Decimal("0.00")
-        return revenue - cost
+        return max(Decimal("0.00"), revenue - cost)
 
 
 class SaleItem(models.Model):

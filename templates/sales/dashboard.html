@@ -45,7 +45,14 @@
           <thead><tr><th>Medicine</th><th>Qty (units)</th><th>Price per unit</th><th>Line payable</th><th></th></tr></thead>
           <tbody id="sale-lines">
             <tr class="sale-row">
-              <td><select name="product_ids" class="product-select" required><option value="">Choose medicine</option>{% for product in products %}<option value="{{ product.id }}" data-price="{{ product.unit_price }}" data-unit="{{ product.base_unit }}" data-stock="{% if mode == 'wholesale' %}{{ product.available_wholesale_units }}{% else %}{{ product.stock_units }}{% endif %}" data-minimum="{% if mode == 'wholesale' %}{{ product.minimum_wholesale_units }}{% else %}1{% endif %}">{{ product.name }} · {{ product.stock_units }} {{ product.base_unit }} in stock</option>{% endfor %}</select></td>
+              <td>
+                <div class="medicine-autocomplete">
+                  <input type="search" class="medicine-search" placeholder="Choose medicine" aria-label="Choose medicine" autocomplete="off">
+                  <input type="hidden" name="product_ids" class="selected-product-id" required>
+                  <div class="medicine-suggestions" role="listbox" aria-label="Matching medicines"></div>
+                  <select class="product-select" aria-hidden="true" tabindex="-1" style="display:none"><option value="">Choose medicine</option>{% for product in products %}<option value="{{ product.id }}" data-name="{{ product.name }}" data-search="{{ product.name|lower }} {{ product.sku|lower }}" data-price="{{ product.unit_price }}" data-unit="{{ product.base_unit }}" data-stock="{{ product.stock_units }}" data-minimum="1">{{ product.name }} · {{ product.sku }} · {{ product.stock_units }} {{ product.base_unit }} in stock</option>{% endfor %}</select>
+                </div>
+              </td>
               <td><input name="quantities" class="quantity-input" type="number" min="1" value="1" required></td>
               <td class="price-cell">—</td>
               <td class="line-total">—</td>
@@ -57,7 +64,7 @@
       </div>
       <button class="text-action" type="button" id="add-line">＋ Add another medicine</button>
       <div class="checkout-footer">
-        <p class="muted small">Stock is shared between both dashboards and deducted FEFO from unexpired batches.{% if mode == "wholesale" %} Retail reserve stays on the shelf.{% endif %}</p>
+        <p class="muted small">Stock is shared between both dashboards and deducted FEFO from unexpired batches. Medicines can be sold individually in either mode.</p>
         <div class="checkout-actions">
           {% if mode == "wholesale" %}<button class="button secondary" type="submit" name="order_status" value="draft">Hold as draft</button>{% endif %}
           <button class="button primary" type="submit" name="order_status" value="completed">Complete sale <span aria-hidden="true">→</span></button>
@@ -69,7 +76,7 @@
     <div class="panel-head"><div><h2>{{ shop.name }} inventory</h2><p class="muted">Sellable unexpired stock at this shop</p></div><span class="live-dot">Live</span></div>
     <div class="stock-list">
       {% for product in products|slice:":7" %}
-      <div class="stock-item"><div><strong>{{ product.name }}</strong><small>{{ product.sku }} · {{ product.stock_packs }} {{ product.pack_unit }}{% if product.stock_units|divisibleby:product.units_per_pack == False %} + loose{% endif %}{% if product.retail_safety_reserve %} · {{ product.retail_safety_reserve }} reserved{% endif %}</small></div><span class="stock-count {% if product.stock_units <= product.reorder_level %}low{% endif %}">{{ product.stock_units }}</span></div>
+      <div class="stock-item"><div><strong>{{ product.name }}</strong><small>{{ product.sku }} · {{ product.stock_units }} {{ product.base_unit }}</small></div><span class="stock-count {% if product.stock_units <= product.reorder_level %}low{% endif %}">{{ product.stock_units }}</span></div>
       {% empty %}<p class="empty-state">No medicines yet. Ask a manager to receive stock.</p>{% endfor %}
     </div>
     {% if can_manage %}<a class="text-action" href="{% url 'management' %}">Open management portal →</a>{% endif %}
@@ -104,15 +111,18 @@
   };
   const updateRow = (row) => {
     const select = row.querySelector(".product-select");
-    const option = select.options[select.selectedIndex];
+    const selectedId = row.querySelector(".selected-product-id").value;
+    const option = [...select.options].find(
+      (item) => item.value === selectedId
+    ) || select.options[0];
     const price = Number(option.dataset.price || 0);
     const unit = option.dataset.unit;
     const stock = option.dataset.stock;
     const minimum = Number(option.dataset.minimum || 1);
-    row.querySelector(".price-cell").textContent = select.value ? `${formatUnitPrice(price)} / ${unit} · ${stock} available` : "—";
+    row.querySelector(".price-cell").textContent = selectedId ? `${formatUnitPrice(price)} / ${unit} · ${stock} available` : "—";
     const quantity = row.querySelector(".quantity-input");
     quantity.max = stock || "";
-    quantity.min = mode === "wholesale" && select.value ? minimum : 1;
+    quantity.min = mode === "wholesale" && selectedId ? minimum : 1;
     if (Number(quantity.value) < Number(quantity.min)) {
       quantity.value = quantity.min;
     }
@@ -120,16 +130,86 @@
   };
   const updateLineTotal = (row, knownPrice) => {
     const select = row.querySelector(".product-select");
-    const price = knownPrice ?? Number(select.options[select.selectedIndex].dataset.price || 0);
+    const selectedId = row.querySelector(".selected-product-id").value;
+    const option = [...select.options].find(
+      (item) => item.value === selectedId
+    ) || select.options[0];
+    const price = knownPrice ?? Number(option.dataset.price || 0);
     const quantity = Number(row.querySelector(".quantity-input").value || 0);
-    const amount = select.value ? price * quantity : 0;
+    const amount = selectedId ? price * quantity : 0;
     const cell = row.querySelector(".line-total");
     cell.dataset.amount = String(amount);
-    cell.textContent = select.value ? formatAmount(amount) : "—";
+    cell.textContent = selectedId ? formatAmount(amount) : "—";
     updateTotal();
   };
   const bind = (row) => {
-    row.querySelector(".product-select").addEventListener("change", () => updateRow(row));
+    const search = row.querySelector(".medicine-search");
+    const select = row.querySelector(".product-select");
+    const selectedId = row.querySelector(".selected-product-id");
+    const suggestions = row.querySelector(".medicine-suggestions");
+    const positionSuggestions = () => {
+      if (!suggestions.childElementCount) return;
+      const rect = search.getBoundingClientRect();
+      const width = Math.min(rect.width, window.innerWidth - 16);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      const spaceBelow = window.innerHeight - rect.bottom - 8;
+      const spaceAbove = rect.top - 8;
+      const height = Math.min(240, Math.max(spaceBelow, spaceAbove));
+      const top = spaceBelow >= Math.min(180, height)
+        ? rect.bottom
+        : Math.max(8, rect.top - height);
+      suggestions.style.left = `${left}px`;
+      suggestions.style.top = `${top}px`;
+      suggestions.style.width = `${width}px`;
+      suggestions.style.maxHeight = `${height}px`;
+    };
+    const showSuggestions = () => {
+      const term = search.value.trim().toLowerCase();
+      suggestions.replaceChildren();
+      if (!term && selectedId.value) {
+        selectedId.value = "";
+        updateRow(row);
+      }
+      const matches = [...select.options].slice(1).filter((option) => {
+        const searchText = (option.dataset.search || "").toLowerCase();
+        return !term || searchText.includes(term);
+      });
+      matches.forEach((option) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "medicine-suggestion";
+        button.setAttribute("role", "option");
+        button.textContent = option.textContent;
+        button.addEventListener("click", () => {
+          search.value = option.dataset.name;
+          selectedId.value = option.value;
+          select.value = option.value;
+          suggestions.replaceChildren();
+          updateRow(row);
+        });
+        suggestions.appendChild(button);
+      });
+      if (!matches.length) {
+        const empty = document.createElement("div");
+        empty.className = "medicine-suggestion";
+        empty.textContent = "No matching medicines";
+        suggestions.appendChild(empty);
+      }
+      if (selectedId.value) {
+        const selectedOption = [...select.options].find(
+          (option) => option.value === selectedId.value
+        );
+        if (!selectedOption || !matches.includes(selectedOption)) {
+          selectedId.value = "";
+          updateRow(row);
+        }
+      }
+      positionSuggestions();
+    };
+    search.addEventListener("input", showSuggestions);
+    search.addEventListener("focus", showSuggestions);
+    window.addEventListener("resize", positionSuggestions);
+    window.addEventListener("scroll", positionSuggestions, true);
     row.querySelector(".quantity-input").addEventListener("input", () => updateLineTotal(row));
     row.querySelector(".remove-row").addEventListener("click", () => {
       row.remove();
@@ -138,9 +218,18 @@
     });
   };
   bind(body.querySelector(".sale-row"));
+  document.addEventListener("pointerdown", (event) => {
+    body.querySelectorAll(".medicine-autocomplete").forEach((picker) => {
+      if (!picker.contains(event.target)) {
+        picker.querySelector(".medicine-suggestions").replaceChildren();
+      }
+    });
+  }, true);
   document.getElementById("add-line").addEventListener("click", () => {
     const row = body.querySelector(".sale-row").cloneNode(true);
     row.querySelector(".product-select").selectedIndex = 0;
+    row.querySelector(".selected-product-id").value = "";
+    row.querySelector(".medicine-search").value = "";
     row.querySelector(".quantity-input").value = 1;
     row.querySelector(".quantity-input").min = 1;
     row.querySelector(".quantity-input").removeAttribute("max");

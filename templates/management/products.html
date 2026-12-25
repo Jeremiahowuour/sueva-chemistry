@@ -19,6 +19,15 @@
           <span>{{ product.stock_units }} {{ medicine.base_unit }} · Buy {{ product.buying_price|floatformat:2 }}</span>
           <span>Retail {{ product.retail_selling_price|floatformat:2 }} / {{ medicine.base_unit }} · Wholesale {{ product.wholesale_selling_price|floatformat:"-6" }} / {{ medicine.base_unit }}</span>
           <small class="muted">Reorder {{ product.reorder_level }} · Retail reserve {{ product.retail_safety_reserve }} {{ medicine.base_unit }}</small>
+          {% if product.pricing_issues %}
+          <div class="warning-box" role="alert">
+            <strong>Negative gross profit risk</strong>
+            {% for issue in product.pricing_issues %}<small class="block">{{ issue }}</small>{% endfor %}
+            <a class="text-action" href="{% url 'product_pricing_edit' product_id=product.id %}">Edit this shop's retail and wholesale prices →</a>
+          </div>
+          {% else %}
+          <a class="text-action" href="{% url 'product_pricing_edit' product_id=product.id %}">Edit shop prices →</a>
+          {% endif %}
         </div>
         {% empty %}<span class="muted">No shop configuration yet.</span>{% endfor %}
       </div>

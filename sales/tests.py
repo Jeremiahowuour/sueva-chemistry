@@ -18,7 +18,12 @@ from .models import (
     Shop,
     UserProfile,
 )
-from .services import complete_draft_sale, create_sale, reverse_sale
+from .services import (
+    complete_draft_sale,
+    create_sale,
+    reverse_sale,
+    sellable_products,
+)
 
 
 class SalesWorkflowTests(TestCase):
@@ -68,6 +73,40 @@ class SalesWorkflowTests(TestCase):
         fields.update(overrides)
         return Product.objects.create(**fields)
 
+    def test_sellable_products_are_alphabetical_for_search_selection(self):
+        shop = self.batch.shop
+        first_medicine = self.product.medicine
+        first_medicine.name = "Aspirin Tablets"
+        first_medicine.save(update_fields=["name"])
+        second_medicine = Medicine.objects.create(
+            sku="ZINC-001",
+            name="Zinc Tablets",
+            base_unit="tablet",
+            pack_unit="box",
+            units_per_pack=100,
+        )
+        second_product = self.create_shop_product(
+            shop,
+            name="Zinc Tablets",
+            sku="ZINC-001",
+            medicine=second_medicine,
+        )
+        StockBatch.objects.create(
+            product=second_product,
+            shop=shop,
+            batch_code="ZINC-BATCH",
+            quantity_received=10,
+            quantity_remaining=10,
+            expiry_date=timezone.localdate() + timedelta(days=90),
+            buying_price_per_base_unit=Decimal("0.10"),
+            received_by=self.user,
+        )
+
+        products = sellable_products(Sale.Mode.RETAIL, shop=shop)
+
+        names = [product["name"] for product in products]
+        self.assertEqual(names, sorted(names, key=str.casefold))
+
     def test_wholesale_sale_uses_unit_price_quantity_and_actual_profit(self):
         sale = create_sale(
             actor=self.user,
@@ -88,6 +127,23 @@ class SalesWorkflowTests(TestCase):
         self.assertEqual(item.cost, Decimal("10.00"))
         self.assertEqual(sale.profit, Decimal("8.00"))
 
+    def test_wholesale_sale_below_fefo_cost_is_rejected_without_consuming_stock(self):
+        self.product.wholesale_selling_price = Decimal("0.09")
+        self.product.save(update_fields=["wholesale_selling_price"])
+
+        with self.assertRaisesMessage(ValidationError, "below the cost"):
+            create_sale(
+                actor=self.user,
+                mode=Sale.Mode.WHOLESALE,
+                customer_name="Rural Clinic",
+                customer_phone="0700000000",
+                lines=[(self.product.pk, 100)],
+            )
+
+        self.batch.refresh_from_db()
+        self.assertEqual(self.batch.quantity_remaining, 1000)
+        self.assertFalse(Sale.objects.exists())
+
     def test_retail_sale_deducts_exact_units_and_uses_retail_price(self):
         sale = create_sale(
             actor=self.user,
@@ -104,6 +160,23 @@ class SalesWorkflowTests(TestCase):
         self.assertEqual(item.revenue, Decimal("1.00"))
         self.assertEqual(item.cost, Decimal("0.40"))
         self.assertEqual(sale.payment_mode, Sale.PaymentMode.MPESA)
+
+    def test_retail_sale_below_fefo_cost_is_rejected_without_consuming_stock(self):
+        self.product.retail_selling_price = Decimal("0.09")
+        self.product.save(update_fields=["retail_selling_price"])
+
+        with self.assertRaisesMessage(ValidationError, "below the cost"):
+            create_sale(
+                actor=self.user,
+                mode=Sale.Mode.RETAIL,
+                customer_name="",
+                customer_phone="",
+                lines=[(self.product.pk, 1)],
+            )
+
+        self.batch.refresh_from_db()
+        self.assertEqual(self.batch.quantity_remaining, 1000)
+        self.assertFalse(Sale.objects.exists())
 
     def test_sale_allocates_cost_and_units_by_fefo_batch(self):
         earlier = StockBatch.objects.create(
@@ -148,30 +221,23 @@ class SalesWorkflowTests(TestCase):
                 lines=[(self.product.pk, 1)],
             )
 
-    def test_wholesale_minimum_and_retail_reserve_are_enforced(self):
+    def test_wholesale_can_sell_one_unit_even_with_retail_reserve_configured(self):
         self.product.minimum_wholesale_qty = 2
         self.product.retail_safety_reserve = 200
         self.product.save(update_fields=["minimum_wholesale_qty", "retail_safety_reserve"])
 
-        with self.assertRaisesMessage(ValidationError, "Wholesale minimum"):
-            create_sale(
-                actor=self.user,
-                mode=Sale.Mode.WHOLESALE,
-                customer_name="Clinic",
-                customer_phone="0700000000",
-                lines=[(self.product.pk, 100)],
-            )
-        with self.assertRaisesMessage(ValidationError, "Available: 800 capsule(s)"):
-            create_sale(
-                actor=self.user,
-                mode=Sale.Mode.WHOLESALE,
-                customer_name="Clinic",
-                customer_phone="0700000000",
-                lines=[(self.product.pk, 801)],
-            )
+        sale = create_sale(
+            actor=self.user,
+            mode=Sale.Mode.WHOLESALE,
+            customer_name="Clinic",
+            customer_phone="0700000000",
+            lines=[(self.product.pk, 1)],
+        )
+
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.quantity_remaining, 1000)
-        self.assertEqual(Sale.objects.count(), 0)
+        self.assertEqual(sale.items.get().quantity, 1)
+        self.assertEqual(sale.items.get().quantity_base_units, 1)
+        self.assertEqual(self.batch.quantity_remaining, 999)
 
     def test_draft_does_not_reserve_stock_and_can_be_completed_later(self):
         draft = create_sale(
@@ -192,6 +258,26 @@ class SalesWorkflowTests(TestCase):
         self.assertEqual(draft.status, Sale.Status.COMPLETED)
         self.assertEqual(self.batch.quantity_remaining, 700)
         self.assertEqual(draft.items.get().cost, Decimal("30.00"))
+
+    def test_draft_completion_rejects_wholesale_price_below_fefo_cost(self):
+        draft = create_sale(
+            actor=self.user,
+            mode=Sale.Mode.WHOLESALE,
+            customer_name="Rural Clinic",
+            customer_phone="0700000000",
+            lines=[(self.product.pk, 100)],
+            status=Sale.Status.DRAFT,
+        )
+        self.batch.buying_price_per_base_unit = Decimal("0.20")
+        self.batch.save(update_fields=["buying_price_per_base_unit"])
+
+        with self.assertRaisesMessage(ValidationError, "below the cost"):
+            complete_draft_sale(sale=draft, actor=self.user)
+
+        self.batch.refresh_from_db()
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, Sale.Status.DRAFT)
+        self.assertEqual(self.batch.quantity_remaining, 1000)
 
     def test_draft_can_hold_unavailable_quantity_and_completion_rechecks_stock(self):
         draft = create_sale(
@@ -229,6 +315,16 @@ class SalesWorkflowTests(TestCase):
             f"/sales/shops/{self.batch.shop_id}/retail/",
         )
         self.assertEqual(self.client.get("/sales/wholesale/").status_code, 403)
+
+    def test_sale_dashboard_has_immediate_medicine_autocomplete(self):
+        self.client.force_login(self.user)
+        response = self.client.get("/sales/retail/")
+
+        self.assertContains(response, 'class="medicine-search"')
+        self.assertContains(response, 'placeholder="Choose medicine"')
+        self.assertContains(response, 'aria-label="Choose medicine"')
+        self.assertContains(response, 'class="medicine-suggestions" role="listbox"')
+        self.assertContains(response, 'class="selected-product-id"')
 
     def test_retail_context_and_receipt_never_include_cost_fields(self):
         self.client.force_login(self.user)
@@ -733,6 +829,98 @@ class SalesWorkflowTests(TestCase):
         self.assertEqual(shop_product.reorder_level, 30)
         self.assertEqual(shop_product.retail_safety_reserve, 4)
 
+    def test_owner_can_edit_batch_buying_and_shop_selling_prices(self):
+        owner = get_user_model().objects.create_superuser(
+            username="batch-pricing-owner",
+            password="test-password",
+            email="batch-pricing-owner@example.com",
+        )
+        self.client.force_login(owner)
+
+        response = self.client.post(
+            f"/admin-portal/stock/{self.batch.pk}/edit/",
+            {
+                "batch_code": "B-001",
+                "location": self.batch.location_id,
+                "quantity_remaining": "900",
+                "expiry_date": self.batch.expiry_date.isoformat(),
+                "status": StockBatch.Status.ACTIVE,
+                "buying_price_per_base_unit": "0.12",
+                "retail_selling_price": "0.30",
+                "wholesale_selling_price": "0.20",
+            },
+        )
+
+        self.assertRedirects(response, "/admin-portal/stock/")
+        self.batch.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(self.batch.quantity_remaining, 900)
+        self.assertEqual(self.batch.buying_price_per_base_unit, Decimal("0.12"))
+        self.assertEqual(self.product.buying_price, Decimal("0.12"))
+        self.assertEqual(self.product.retail_selling_price, Decimal("0.30"))
+        self.assertEqual(self.product.wholesale_selling_price, Decimal("0.20"))
+
+    def test_owner_cannot_edit_batch_or_prices_below_positive_profit(self):
+        owner = get_user_model().objects.create_superuser(
+            username="loss-pricing-owner",
+            password="test-password",
+            email="loss-pricing-owner@example.com",
+        )
+        self.client.force_login(owner)
+
+        response = self.client.post(
+            f"/admin-portal/stock/{self.batch.pk}/edit/",
+            {
+                "batch_code": "B-001",
+                "location": self.batch.location_id,
+                "quantity_remaining": "1000",
+                "expiry_date": self.batch.expiry_date.isoformat(),
+                "status": StockBatch.Status.ACTIVE,
+                "buying_price_per_base_unit": "0.30",
+                "retail_selling_price": "0.25",
+                "wholesale_selling_price": "0.18",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "negative gross profit")
+        self.batch.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(self.batch.buying_price_per_base_unit, Decimal("0.10"))
+        self.assertEqual(self.product.retail_selling_price, Decimal("0.25"))
+        self.assertEqual(self.product.wholesale_selling_price, Decimal("0.18"))
+
+    def test_owner_stock_intake_rejects_cost_above_selling_prices(self):
+        owner = get_user_model().objects.create_superuser(
+            username="pricing-owner",
+            password="test-password",
+            email="pricing-owner@example.com",
+        )
+        self.client.force_login(owner)
+
+        response = self.client.post(
+            "/admin-portal/stock-in/",
+            {
+                "medicine": self.product.medicine_id,
+                "shop": self.batch.shop_id,
+                "location": StockLocation.objects.get(name="Main Chemist").pk,
+                "batch_code": "LOSS-BATCH",
+                "expiry_date": (
+                    timezone.localdate() + timedelta(days=90)
+                ).isoformat(),
+                "quantity_received": 3,
+                "buying_price_per_base_unit": "0.30",
+                "retail_selling_price": "0.25",
+                "wholesale_selling_price": "0.18",
+                "reorder_level": 20,
+                "retail_safety_reserve": 0,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "is higher than")
+        self.assertFalse(StockBatch.objects.filter(batch_code="LOSS-BATCH").exists())
+
     def test_stock_intake_rejects_unconfigured_prices_for_manager(self):
         second_shop = Shop.objects.create(name="Unconfigured Counter")
         form = StockInForm(
@@ -807,7 +995,7 @@ class SalesWorkflowTests(TestCase):
                 "retail_safety_reserve",
             }.issubset(stock_form.context["form"].fields)
         )
-        self.assertContains(stock_form, "Minimum units to keep for walk-in retail")
+        self.assertContains(stock_form, "Units reserved for walk-in retail stock planning.")
 
         stock_response = self.client.post(
             "/admin-portal/stock-in/",

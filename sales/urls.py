@@ -67,6 +67,11 @@ urlpatterns = [
         views.product_edit,
         name="product_edit",
     ),
+    path(
+        "admin-portal/shop-products/<int:product_id>/prices/",
+        views.product_pricing_edit,
+        name="product_pricing_edit",
+    ),
     path("admin-portal/stock-in/", views.stock_in, name="stock_in"),
     path("admin-portal/stock/", views.owner_stock_list, name="owner_stock_list"),
     path(

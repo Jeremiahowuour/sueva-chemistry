@@ -525,6 +525,78 @@ select {
   color: #78857f;
 }
 
+.warning-box {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid #e2c487;
+  border-left: 4px solid #c58a2a;
+  border-radius: 8px;
+  background: #fff8e8;
+  color: #74521f;
+}
+
+.warning-box small {
+  margin-top: 4px;
+}
+
+.medicine-search {
+  display: block;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1px solid #d7ded9;
+  border-radius: 8px;
+  background: #fff;
+  color: #1f2d27;
+}
+
+.medicine-autocomplete {
+  position: relative;
+  min-width: 220px;
+}
+
+.medicine-autocomplete::after {
+  position: absolute;
+  top: 11px;
+  right: 12px;
+  color: #64736c;
+  content: "▾";
+  pointer-events: none;
+}
+
+.medicine-suggestions {
+  position: fixed;
+  z-index: 1000;
+  max-width: calc(100vw - 16px);
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid #789b87;
+  border-radius: 8px;
+  background-color: #e2efe6;
+  box-shadow: 0 8px 24px rgba(31, 45, 39, 0.24);
+}
+
+.medicine-suggestions:empty {
+  display: none;
+}
+
+.medicine-suggestion {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-bottom: 1px solid #c6d9cc;
+  background-color: #e2efe6;
+  color: #1f2d27;
+  text-align: left;
+  cursor: pointer;
+}
+
+.medicine-suggestion:hover,
+.medicine-suggestion:focus {
+  background-color: #c8e0d0;
+}
+
 .quick-links > a {
   display: flex;
   align-items: center;

@@ -101,10 +101,7 @@ class StockInForm(forms.Form):
     retail_safety_reserve = forms.IntegerField(
         required=False,
         min_value=0,
-        help_text=(
-            "Minimum units to keep for walk-in retail. Wholesale sales cannot use "
-            "these reserved units."
-        ),
+        help_text="Units reserved for walk-in retail stock planning.",
     )
     location = forms.ModelChoiceField(
         queryset=StockLocation.objects.filter(active=True),
@@ -154,17 +151,40 @@ class StockInForm(forms.Form):
         cleaned_data = super().clean()
         medicine = cleaned_data.get("medicine")
         shop = cleaned_data.get("shop")
+        batch_cost = cleaned_data.get("buying_price_per_base_unit")
         if medicine and not medicine.active:
             self.add_error("medicine", "Choose an active medicine.")
         if shop and not shop.is_active:
             self.add_error("shop", "Choose an active shop.")
-        if medicine and shop and not self.owner:
+        if medicine and shop:
             product = Product.objects.filter(medicine=medicine, shop=shop).first()
-            if product is None or product.buying_price <= 0:
-                self.add_error(
-                    "medicine",
-                    "Ask the Owner to configure this shop's medicine prices before receiving stock.",
-                )
+            if not self.owner:
+                if product is None or product.buying_price <= 0:
+                    self.add_error(
+                        "medicine",
+                        "Ask the Owner to configure this shop's medicine prices before receiving stock.",
+                    )
+                    return cleaned_data
+                batch_cost = product.buying_price
+                retail_price = product.retail_selling_price
+                wholesale_price = product.wholesale_selling_price
+            else:
+                retail_price = cleaned_data.get("retail_selling_price")
+                wholesale_price = cleaned_data.get("wholesale_selling_price")
+
+            if batch_cost is not None:
+                conflicts = []
+                if retail_price is not None and batch_cost > retail_price:
+                    conflicts.append(f"retail price {retail_price}")
+                if wholesale_price is not None and batch_cost > wholesale_price:
+                    conflicts.append(f"wholesale price {wholesale_price}")
+                if conflicts:
+                    self.add_error(
+                        "buying_price_per_base_unit",
+                        f"Batch cost {batch_cost} is higher than the "
+                        f"{' and '.join(conflicts)}. Correct the selling "
+                        "price before receiving this stock.",
+                    )
         return cleaned_data
 
     def clean_batch_code(self):
@@ -210,6 +230,56 @@ class StockInForm(forms.Form):
             product.save()
             batch.save()
         return batch
+
+
+class ProductPricingForm(forms.ModelForm):
+    class Meta:
+        model = Product
+        fields = [
+            "retail_selling_price",
+            "wholesale_selling_price",
+            "reorder_level",
+            "retail_safety_reserve",
+        ]
+        labels = {
+            "retail_selling_price": "Retail selling price per unit",
+            "wholesale_selling_price": "Wholesale selling price per unit",
+            "retail_safety_reserve": "Retail safety reserve",
+        }
+        widgets = {
+            "retail_selling_price": forms.NumberInput(attrs={"min": "0", "step": "0.01"}),
+            "wholesale_selling_price": forms.NumberInput(attrs={"min": "0", "step": "0.000001"}),
+            "reorder_level": forms.NumberInput(attrs={"min": "0"}),
+            "retail_safety_reserve": forms.NumberInput(attrs={"min": "0"}),
+        }
+
+    def clean(self):
+        cleaned_data = super().clean()
+        retail_price = cleaned_data.get("retail_selling_price")
+        wholesale_price = cleaned_data.get("wholesale_selling_price")
+        conflicts = []
+        for batch in self.instance.batches.filter(
+            status=StockBatch.Status.ACTIVE,
+            quantity_remaining__gt=0,
+        ).select_related("shop"):
+            if retail_price is not None and batch.buying_price_per_base_unit > retail_price:
+                conflicts.append(
+                    f"batch {batch.batch_code or batch.pk}: cost "
+                    f"{batch.buying_price_per_base_unit} exceeds retail price "
+                    f"{retail_price}"
+                )
+            if wholesale_price is not None and batch.buying_price_per_base_unit > wholesale_price:
+                conflicts.append(
+                    f"batch {batch.batch_code or batch.pk}: cost "
+                    f"{batch.buying_price_per_base_unit} exceeds wholesale price "
+                    f"{wholesale_price}"
+                )
+        if conflicts:
+            raise forms.ValidationError(
+                "Cannot save these prices because existing active stock would "
+                "produce negative gross profit. " + " | ".join(dict.fromkeys(conflicts))
+            )
+        return cleaned_data
 
 
 class StaffForm(UserCreationForm):
@@ -390,6 +460,18 @@ class StaffAuthenticationForm(AuthenticationForm):
 
 class StockBatchEditForm(forms.ModelForm):
     shop = forms.ModelChoiceField(queryset=Shop.objects.filter(is_active=True))
+    retail_selling_price = forms.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        min_value=0,
+        label="Retail selling price per unit",
+    )
+    wholesale_selling_price = forms.DecimalField(
+        max_digits=12,
+        decimal_places=6,
+        min_value=0,
+        label="Wholesale selling price per unit",
+    )
 
     class Meta:
         model = StockBatch
@@ -415,6 +497,18 @@ class StockBatchEditForm(forms.ModelForm):
         self.fields["shop"].queryset = Shop.objects.filter(pk=self.instance.shop_id)
         self.fields["shop"].disabled = True
         self.fields["shop"].initial = self.instance.shop_id
+        self.fields["retail_selling_price"].initial = (
+            self.instance.product.retail_selling_price
+        )
+        self.fields["wholesale_selling_price"].initial = (
+            self.instance.product.wholesale_selling_price
+        )
+        self.fields["retail_selling_price"].widget.attrs.update(
+            {"step": "0.01", "min": "0"}
+        )
+        self.fields["wholesale_selling_price"].widget.attrs.update(
+            {"step": "0.000001", "min": "0"}
+        )
 
     def clean_batch_code(self):
         batch_code = (self.cleaned_data.get("batch_code") or "").strip() or None
@@ -435,6 +529,70 @@ class StockBatchEditForm(forms.ModelForm):
                 "Remaining quantity cannot be greater than the quantity received."
             )
         return quantity
+
+    def clean(self):
+        cleaned_data = super().clean()
+        batch_cost = cleaned_data.get("buying_price_per_base_unit")
+        retail_price = cleaned_data.get("retail_selling_price")
+        wholesale_price = cleaned_data.get("wholesale_selling_price")
+        product = self.instance.product
+        conflicts = []
+        if batch_cost is not None and retail_price is not None:
+            for batch in product.batches.filter(
+                status=StockBatch.Status.ACTIVE,
+                quantity_remaining__gt=0,
+            ):
+                proposed_cost = (
+                    batch_cost
+                    if batch.pk == self.instance.pk
+                    else batch.buying_price_per_base_unit
+                )
+                if proposed_cost > retail_price:
+                    conflicts.append(
+                        f"batch {batch.batch_code or batch.pk}: cost "
+                        f"{proposed_cost} exceeds retail price {retail_price}"
+                    )
+        if batch_cost is not None and wholesale_price is not None:
+            for batch in product.batches.filter(
+                status=StockBatch.Status.ACTIVE,
+                quantity_remaining__gt=0,
+            ):
+                proposed_cost = (
+                    batch_cost
+                    if batch.pk == self.instance.pk
+                    else batch.buying_price_per_base_unit
+                )
+                if proposed_cost > wholesale_price:
+                    conflicts.append(
+                        f"batch {batch.batch_code or batch.pk}: cost "
+                        f"{proposed_cost} exceeds wholesale price {wholesale_price}"
+                    )
+        if conflicts:
+            raise forms.ValidationError(
+                "Cannot save these stock prices because active batches would "
+                "produce negative gross profit. " + " | ".join(dict.fromkeys(conflicts))
+            )
+        return cleaned_data
+
+    def save(self, commit=True):
+        batch = super().save(commit=commit)
+        product = batch.product
+        product.buying_price = self.cleaned_data["buying_price_per_base_unit"]
+        product.retail_selling_price = self.cleaned_data[
+            "retail_selling_price"
+        ]
+        product.wholesale_selling_price = self.cleaned_data[
+            "wholesale_selling_price"
+        ]
+        if commit:
+            product.save(
+                update_fields=[
+                    "buying_price",
+                    "retail_selling_price",
+                    "wholesale_selling_price",
+                ]
+            )
+        return batch
 
 
 class ShopForm(forms.ModelForm):

@@ -19,6 +19,7 @@ from django.views.decorators.http import require_POST
 
 from .forms import (
     MedicineForm,
+    ProductPricingForm,
     StaffEditForm,
     StaffForm,
     StaffProfileForm,
@@ -1037,6 +1038,40 @@ def product_edit(request, product_id):
 
 
 @login_required
+def product_pricing_edit(request, product_id):
+    require_owner(request.user)
+    product = get_object_or_404(
+        Product.objects.select_related("medicine", "shop"),
+        pk=product_id,
+    )
+    form = ProductPricingForm(request.POST or None, instance=product)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        AuditLog.objects.create(
+            actor=request.user,
+            action="product",
+            details=(
+                f"Updated selling prices for {product.medicine.name} "
+                f"at {product.shop.name}"
+            ),
+        )
+        messages.success(
+            request,
+            f"{product.medicine.name} prices were updated for {product.shop.name}.",
+        )
+        return redirect("products")
+    return render(
+        request,
+        "management/form.html",
+        {
+            "form": form,
+            "title": f"Edit prices · {product.medicine.name}",
+            "subtitle": f"{product.shop.name}",
+        },
+    )
+
+
+@login_required
 @require_POST
 def product_delete(request, product_id):
     require_owner(request.user)
@@ -1112,13 +1147,19 @@ def stock_batch_edit(request, batch_id):
     form = StockBatchEditForm(request.POST or None, instance=batch)
     if request.method == "POST" and form.is_valid():
         old_quantity = batch.quantity_remaining
+        old_batch_cost = batch.buying_price_per_base_unit
+        old_retail_price = batch.product.retail_selling_price
+        old_wholesale_price = batch.product.wholesale_selling_price
         updated_batch = form.save()
         AuditLog.objects.create(
             actor=request.user,
             action="stock",
             details=f"Updated {updated_batch.product.medicine.name} batch "
             f"{updated_batch.batch_code or '(no batch number)'}; "
-            f"remaining units {old_quantity} → {updated_batch.quantity_remaining}",
+            f"remaining units {old_quantity} → {updated_batch.quantity_remaining}; "
+            f"buying cost {old_batch_cost} → {updated_batch.buying_price_per_base_unit}; "
+            f"retail {old_retail_price} → {updated_batch.product.retail_selling_price}; "
+            f"wholesale {old_wholesale_price} → {updated_batch.product.wholesale_selling_price}",
         )
         messages.success(request, "Stock batch updated.")
         return redirect("owner_stock_list")
