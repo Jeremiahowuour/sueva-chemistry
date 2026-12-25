@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -9,6 +9,7 @@ from django.utils import timezone
 from .forms import StaffForm, StockInForm
 from .models import (
     AuditLog,
+    FinancialReportingSettings,
     Medicine,
     Product,
     Sale,
@@ -21,7 +22,9 @@ from .models import (
 from .services import (
     complete_draft_sale,
     create_sale,
+    financial_totals,
     reverse_sale,
+    sales_summary,
     sellable_products,
 )
 
@@ -106,6 +109,36 @@ class SalesWorkflowTests(TestCase):
 
         names = [product["name"] for product in products]
         self.assertEqual(names, sorted(names, key=str.casefold))
+
+    def test_financial_totals_start_at_reset_date_without_deleting_history(self):
+        old_sale = create_sale(
+            actor=self.user,
+            mode=Sale.Mode.RETAIL,
+            customer_name="",
+            customer_phone="",
+            lines=[(self.product.pk, 4)],
+        )
+        reset_date = FinancialReportingSettings.objects.get(pk=1).start_date
+        old_timestamp = timezone.make_aware(
+            datetime.combine(reset_date - timedelta(days=1), datetime.min.time())
+        )
+        Sale.objects.filter(pk=old_sale.pk).update(created_at=old_timestamp)
+
+        create_sale(
+            actor=self.user,
+            mode=Sale.Mode.RETAIL,
+            customer_name="",
+            customer_phone="",
+            lines=[(self.product.pk, 2)],
+        )
+
+        totals = financial_totals(Sale.objects.all())
+        split = sales_summary(Sale.objects.all())
+
+        self.assertEqual(totals["revenue"], Decimal("0.50"))
+        self.assertEqual(totals["profit"], Decimal("0.30"))
+        self.assertEqual(split[Sale.Mode.RETAIL]["revenue"], Decimal("0.50"))
+        self.assertTrue(Sale.objects.filter(pk=old_sale.pk).exists())
 
     def test_wholesale_sale_uses_unit_price_quantity_and_actual_profit(self):
         sale = create_sale(

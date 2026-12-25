@@ -24,7 +24,7 @@
   </a>
   {% endfor %}
   <a class="metric-card alert-card owner-profit retail-accent" href="{% url 'inventory_alert' alert_type='profit-today' %}"><span class="metric-label">Today's net profit</span><strong><span data-financial="today_profit">{{ stats.today_financials.profit|floatformat:2 }}</span></strong><small>Revenue <span data-financial="today_revenue">{{ stats.today_financials.revenue|floatformat:2 }}</span> · Retail / wholesale breakdown</small></a>
-  <a class="metric-card alert-card owner-profit wholesale-accent" href="{% url 'inventory_alert' alert_type='profit-month' %}"><span class="metric-label">This month's net profit</span><strong><span data-financial="month_profit">{{ stats.month_financials.profit|floatformat:2 }}</span></strong><small>Revenue <span data-financial="month_revenue">{{ stats.month_financials.revenue|floatformat:2 }}</span> · Calendar month to date</small></a>
+  <a class="metric-card alert-card owner-profit wholesale-accent" href="{% url 'inventory_alert' alert_type='profit-month' %}"><span class="metric-label">This month's net profit (since reset)</span><strong><span data-financial="month_profit">{{ stats.month_financials.profit|floatformat:2 }}</span></strong><small>Revenue <span data-financial="month_revenue">{{ stats.month_financials.revenue|floatformat:2 }}</span> · From {{ financial_reporting_start_date|date:"d M Y" }}; earlier sales remain in history</small></a>
   {% endif %}
 </section>
 <div class="management-grid">

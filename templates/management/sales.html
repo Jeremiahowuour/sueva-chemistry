@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Sales report · Sueva Enterprises{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">MANAGEMENT PORTAL</p><h1>Sales &amp; profit</h1><p class="muted">Retail and wholesale transactions with gross profit breakdown.</p></div><a class="text-action" href="{% url 'management' %}">← Management portal</a></div>
+<div class="page-heading"><div><p class="eyebrow">MANAGEMENT PORTAL</p><h1>Sales &amp; profit</h1><p class="muted">Financial totals from {{ financial_reporting_start_date|date:"d M Y" }}. Earlier transactions are retained below in sale history.</p></div><a class="text-action" href="{% url 'management' %}">← Management portal</a></div>
 <div class="metric-grid two">
   <article class="metric-card retail-accent"><span class="metric-label">Retail</span><strong>Revenue {{ split.retail.revenue|default:0|floatformat:2 }}</strong><small>Gross profit {{ split.retail.profit|default:0|floatformat:2 }}</small></article>
   <article class="metric-card wholesale-accent"><span class="metric-label">Wholesale</span><strong>Revenue {{ split.wholesale.revenue|default:0|floatformat:2 }}</strong><small>Gross profit {{ split.wholesale.profit|default:0|floatformat:2 }}</small></article>

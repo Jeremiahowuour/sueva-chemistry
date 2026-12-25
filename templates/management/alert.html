@@ -28,6 +28,6 @@
 </tbody></table></div></section>
 {% elif alert_type == "profit-today" or alert_type == "profit-month" %}
 <section class="metric-grid two"><article class="metric-card retail-accent"><span class="metric-label">Retail</span><strong>Net profit {{ split.retail.profit|floatformat:2 }}</strong><small>Revenue {{ split.retail.revenue|floatformat:2 }}</small></article><article class="metric-card wholesale-accent"><span class="metric-label">Wholesale</span><strong>Net profit {{ split.wholesale.profit|floatformat:2 }}</strong><small>Revenue {{ split.wholesale.revenue|floatformat:2 }}</small></article></section>
-<section class="panel"><div class="panel-head"><div><h2>Combined total</h2><p class="muted">{% if alert_type == "profit-today" %}Completed sales today{% else %}Completed sales this calendar month{% endif %}</p></div></div><div class="profit-summary"><div><span>Revenue</span><strong>{{ totals.revenue|floatformat:2 }}</strong></div><div><span>Net profit</span><strong>{{ totals.profit|floatformat:2 }}</strong></div></div></section>
+<section class="panel"><div class="panel-head"><div><h2>Combined total</h2><p class="muted">{% if alert_type == "profit-today" %}Completed sales today{% else %}Completed sales since {{ financial_reporting_start_date|date:"d M Y" }}; earlier sales remain in history{% endif %}</p></div></div><div class="profit-summary"><div><span>Revenue</span><strong>{{ totals.revenue|floatformat:2 }}</strong></div><div><span>Net profit</span><strong>{{ totals.profit|floatformat:2 }}</strong></div></div></section>
 {% endif %}
 {% endblock %}

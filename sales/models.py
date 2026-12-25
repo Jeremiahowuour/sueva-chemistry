@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 from django.conf import settings
@@ -450,3 +451,11 @@ class AuditLog(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class FinancialReportingSettings(models.Model):
+    id = models.PositiveSmallIntegerField(
+        primary_key=True, default=1, editable=False
+    )
+    start_date = models.DateField(default=date(2026, 12, 26))
+    updated_at = models.DateTimeField(auto_now=True)

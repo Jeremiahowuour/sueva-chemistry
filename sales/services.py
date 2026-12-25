@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from .models import (
     AuditLog,
+    FinancialReportingSettings,
     Product,
     Sale,
     SaleBatchAllocation,
@@ -317,7 +318,10 @@ def sales_summary(queryset):
             "profit": Decimal("0.00"),
         }
     )
-    for row in queryset.filter(status=Sale.Status.COMPLETED).values("mode").annotate(
+    for row in queryset.filter(
+        status=Sale.Status.COMPLETED,
+        created_at__date__gte=financial_reporting_start_date(),
+    ).values("mode").annotate(
         revenue=Sum("items__revenue"),
         cost=Sum("items__cost"),
     ):
@@ -489,7 +493,10 @@ def inventory_kpis(*, shop_ids=None, today=None):
 
 
 def financial_totals(queryset):
-    totals = queryset.filter(status=Sale.Status.COMPLETED).aggregate(
+    totals = queryset.filter(
+        status=Sale.Status.COMPLETED,
+        created_at__date__gte=financial_reporting_start_date(),
+    ).aggregate(
         revenue=Sum("items__revenue"),
         cost=Sum("items__cost"),
     )
@@ -499,3 +506,7 @@ def financial_totals(queryset):
         "revenue": revenue,
         "profit": max(Decimal("0.00"), revenue - cost),
     }
+
+
+def financial_reporting_start_date():
+    return FinancialReportingSettings.objects.get(pk=1).start_date

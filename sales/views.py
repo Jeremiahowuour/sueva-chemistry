@@ -45,6 +45,7 @@ from .services import (
     complete_draft_sale,
     create_sale,
     financial_totals,
+    financial_reporting_start_date,
     inventory_kpis,
     reverse_sale,
     sale_completed_at,
@@ -646,6 +647,9 @@ def management(request):
         context["shop_count"] = Shop.objects.filter(is_active=True).count()
         context["shop_stock_cards"] = _shop_stock_rows(today)
     if is_owner(request.user):
+        context["financial_reporting_start_date"] = (
+            financial_reporting_start_date()
+        )
         now = timezone.now()
         recent_sales = list(
             Sale.objects.filter(
@@ -709,6 +713,9 @@ def management_stats(request):
     if is_owner(request.user):
         stats["shop_count"] = Shop.objects.filter(is_active=True).count()
         stats["shop_stock"] = _shop_stock_rows(today)
+        stats["financial_reporting_start_date"] = (
+            financial_reporting_start_date().isoformat()
+        )
         month_start = today.replace(day=1)
         stats["today_financials"] = financial_totals(
             Sale.objects.filter(created_at__date=today)
@@ -738,13 +745,16 @@ def inventory_alert(request, alert_type, shop_id=None):
         "expiring-30-90": "Expiring in 30–90 days",
         "low-stock": "Low stock / reorder list",
         "profit-today": "Today's profit breakdown",
-        "profit-month": "This month's performance",
+        "profit-month": "Profit since reset",
     }
     if alert_type not in titles:
         raise PermissionDenied
     profit_alert = alert_type in {"profit-today", "profit-month"}
     if profit_alert:
         require_owner(request.user)
+        context_financial_start_date = financial_reporting_start_date()
+    else:
+        context_financial_start_date = None
     shop_ids = list(accessible_shops(request.user).values_list("pk", flat=True))
     selected_shop = (
         get_object_or_404(accessible_shops(request.user), pk=shop_id)
@@ -762,6 +772,7 @@ def inventory_alert(request, alert_type, shop_id=None):
         "today": today,
         "can_manage": can_manage(request.user),
         "selected_shop": selected_shop,
+        "financial_reporting_start_date": context_financial_start_date,
     }
     if alert_type == "available-stock":
         batches = StockBatch.objects.filter(
@@ -1355,7 +1366,11 @@ def sales_report(request):
     return render(
         request,
         "management/sales.html",
-        {"sales": sales[:100], "split": sales_summary(sales)},
+        {
+            "sales": sales[:100],
+            "split": sales_summary(sales),
+            "financial_reporting_start_date": financial_reporting_start_date(),
+        },
     )
 
 
