@@ -500,6 +500,62 @@ class SalesWorkflowTests(TestCase):
                 self.client.get(f"/admin-portal/alerts/{alert}/").status_code, 200
             )
 
+    def test_owner_available_stock_shows_shop_cards_then_only_selected_shop_stock(self):
+        other_shop = Shop.objects.create(name="Town Counter")
+        other_product = self.create_shop_product(other_shop)
+        other_batch = StockBatch.objects.create(
+            product=other_product,
+            shop=other_shop,
+            batch_code="TOWN-001",
+            quantity_received=12,
+            quantity_remaining=12,
+            expiry_date=timezone.localdate() + timedelta(days=90),
+            buying_price_per_base_unit=Decimal("0.50"),
+            received_by=self.user,
+        )
+        owner = get_user_model().objects.create_superuser(
+            username="stock-owner",
+            password="test-password",
+            email="owner@example.com",
+        )
+        self.client.force_login(owner)
+
+        shop_picker = self.client.get("/admin-portal/alerts/available-stock/")
+        filtered_stock = self.client.get(
+            f"/admin-portal/shops/{other_shop.pk}/stock/"
+        )
+
+        self.assertEqual(shop_picker.status_code, 200)
+        self.assertEqual(len(shop_picker.context["shop_stock_cards"]), 2)
+        self.assertContains(shop_picker, "Main Chemist")
+        self.assertContains(shop_picker, "Town Counter")
+        self.assertContains(
+            shop_picker, f'href="/admin-portal/shops/{other_shop.pk}/stock/"'
+        )
+        self.assertContains(shop_picker, "Stock value at buying cost")
+        self.assertEqual(
+            next(
+                card["stock_value"]
+                for card in shop_picker.context["shop_stock_cards"]
+                if card["id"] == other_shop.pk
+            ),
+            Decimal("6"),
+        )
+        self.assertEqual(
+            next(
+                card["stock_value"]
+                for card in shop_picker.context["shop_stock_cards"]
+                if card["id"] == self.batch.shop_id
+            ),
+            Decimal("100"),
+        )
+        self.assertEqual(filtered_stock.status_code, 200)
+        batch_rows = list(filtered_stock.context["batches"])
+        self.assertEqual(len(batch_rows), 1)
+        self.assertEqual(batch_rows[0]["batch_code"], other_batch.batch_code)
+        self.assertEqual(batch_rows[0]["shop__name"], other_shop.name)
+        self.assertNotContains(filtered_stock, self.batch.batch_code)
+
     def test_owner_only_stats_include_today_and_month_profit(self):
         UserProfile.objects.filter(user=self.user).update(role=UserProfile.Role.OWNER)
         create_sale(

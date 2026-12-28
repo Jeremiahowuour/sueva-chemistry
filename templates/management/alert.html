@@ -3,12 +3,29 @@
 {% block content %}
 <div class="page-heading"><div><p class="eyebrow">MANAGEMENT PORTAL</p><h1>{{ title }}</h1><p class="muted">{% if selected_shop %}Shop inventory · {{ selected_shop.name }}{% else %}All accessible shops{% endif %} · {{ today|date:"d M Y" }}</p></div><a class="text-action" href="{% url 'management' %}">← Management dashboard</a></div>
 {% if alert_type == "available-stock" %}
+{% if is_owner and not selected_shop %}
+<section class="shop-card-grid" aria-label="Available stock by shop">
+  {% for shop in shop_stock_cards %}
+  <a class="panel shop-management-card" href="{% url 'shop_available_stock' shop_id=shop.id %}">
+    <div class="shop-card-heading">
+      <div><span class="shop-icon" aria-hidden="true">▦</span><div><h2>{{ shop.name }}</h2><span class="shop-usage">Shop inventory</span></div></div>
+      <span aria-hidden="true">→</span>
+    </div>
+    <p class="shop-address">{{ shop.available_units }} sellable units</p>
+    <p class="shop-phone">{{ shop.available_products }} active medicines with stock</p>
+    <p class="shop-phone">Stock value at buying cost: <strong>{{ shop.stock_value|floatformat:2 }}</strong></p>
+  </a>
+  {% empty %}<p class="empty-state">No active shops are available.</p>{% endfor %}
+</section>
+{% else %}
 <section class="panel">
+  {% if is_owner %}<div class="panel-head"><div><h2>{{ selected_shop.name }} stock</h2><p class="muted">Only active, unexpired batches at this shop.</p></div><a class="text-action" href="{% url 'inventory_alert' alert_type='available-stock' %}">← All shops</a></div>{% endif %}
   <form method="get" class="alert-search"><label for="stock-search">Search medicine, SKU or batch</label><div><input id="stock-search" name="q" value="{{ query }}" placeholder="Type to filter stock"><button class="button secondary" type="submit">Search</button></div></form>
   <div class="table-wrap"><table class="data-table"><thead><tr><th>Shop</th><th>Medicine</th><th>SKU</th><th>Batch</th><th>Sellable units</th><th>Expires</th><th>Location</th></tr></thead><tbody>
   {% for batch in batches %}<tr><td>{{ batch.shop__name }}</td><td>{{ batch.product__medicine__name }}</td><td>{{ batch.product__medicine__sku }}</td><td>{{ batch.batch_code|default:"—" }}</td><td>{{ batch.quantity_remaining }} {{ batch.product__medicine__base_unit }}</td><td>{{ batch.expiry_date|date:"d M Y" }}</td><td>{{ batch.location__name }}</td></tr>{% empty %}<tr><td colspan="7" class="empty-state">No matching active sellable batches.</td></tr>{% endfor %}
   </tbody></table></div>
 </section>
+{% endif %}
 {% elif alert_type == "sold-today" %}
 <section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Shop</th><th>Mode</th><th>Customer / clinic</th><th>Medicine</th><th>Qty</th><th>Base units</th><th>Revenue</th><th>Cashier</th></tr></thead><tbody>
 {% for item in sold_items %}<tr><td>{{ item.sale__created_at|date:"H:i" }}</td><td>{{ item.sale__shop__name }}</td><td><span class="mode-badge {{ item.sale__mode }}">{{ item.sale__mode }}</span></td><td>{{ item.sale__customer_name|default:"Walk-in" }}</td><td>{{ item.product_name }}</td><td>{{ item.quantity }} {{ item.sales_unit }}</td><td>{{ item.quantity_base_units }}</td><td>{{ item.revenue|floatformat:2 }}</td><td>{{ item.sale__sold_by__username }}</td></tr>{% empty %}<tr><td colspan="9" class="empty-state">No completed sales today.</td></tr>{% endfor %}

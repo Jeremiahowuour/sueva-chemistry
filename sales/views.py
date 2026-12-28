@@ -10,7 +10,7 @@ from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
 from django.contrib.auth.views import LoginView
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q, Sum, Value
+from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -596,8 +596,26 @@ def _shop_stock_rows(today):
                 filter=sellable_batches,
                 distinct=True,
             ),
+            stock_value=Coalesce(
+                Sum(
+                    ExpressionWrapper(
+                        F("stock_batches__quantity_remaining")
+                        * F("stock_batches__buying_price_per_base_unit"),
+                        output_field=DecimalField(max_digits=20, decimal_places=2),
+                    ),
+                    filter=sellable_batches,
+                ),
+                Value(Decimal("0.00")),
+                output_field=DecimalField(max_digits=20, decimal_places=2),
+            ),
         )
-        .values("id", "name", "available_units", "available_products")
+        .values(
+            "id",
+            "name",
+            "available_units",
+            "available_products",
+            "stock_value",
+        )
     )
 
 
@@ -771,10 +789,14 @@ def inventory_alert(request, alert_type, shop_id=None):
         "alert_type": alert_type,
         "today": today,
         "can_manage": can_manage(request.user),
+        "is_owner": is_owner(request.user),
         "selected_shop": selected_shop,
         "financial_reporting_start_date": context_financial_start_date,
     }
     if alert_type == "available-stock":
+        if is_owner(request.user) and selected_shop is None:
+            context["shop_stock_cards"] = _shop_stock_rows(today)
+            return render(request, "management/alert.html", context)
         batches = StockBatch.objects.filter(
             status=StockBatch.Status.ACTIVE,
             quantity_remaining__gt=0,
