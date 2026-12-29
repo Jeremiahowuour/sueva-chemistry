@@ -19,6 +19,7 @@ from .models import (
     StockLocation,
     Shop,
     UserProfile,
+    default_shop,
 )
 from .services import (
     complete_draft_sale,
@@ -1347,7 +1348,7 @@ class SalesWorkflowTests(TestCase):
         self.assertContains(shared_stock, "Ward Pharmacy")
         self.assertNotContains(shared_stock, "B-001")
 
-    def test_owner_shop_management_cards_and_archive_preserve_history(self):
+    def test_owner_shop_management_cards_and_permanent_delete_removes_shop_history(self):
         owner = get_user_model().objects.create_superuser(
             username="shop-owner",
             password="test-password",
@@ -1355,7 +1356,7 @@ class SalesWorkflowTests(TestCase):
         )
         second_shop = Shop.objects.create(name="Theatre Dispensary")
         second_product = self.create_shop_product(second_shop)
-        StockBatch.objects.create(
+        second_batch = StockBatch.objects.create(
             product=second_product,
             shop=second_shop,
             batch_code="THEATRE-1",
@@ -1364,6 +1365,19 @@ class SalesWorkflowTests(TestCase):
             expiry_date=timezone.localdate() + timedelta(days=90),
             received_by=owner,
         )
+        sale = create_sale(
+            actor=owner,
+            mode=Sale.Mode.RETAIL,
+            customer_name="",
+            customer_phone="",
+            lines=[(second_product.pk, 2)],
+            shop=second_shop,
+        )
+        assigned_staff = get_user_model().objects.create_user(
+            username="shop-assigned-staff",
+            password="test-password",
+        )
+        assigned_staff.profile.shops.set([second_shop])
         self.client.force_login(owner)
 
         dashboard = self.client.get("/admin-portal/")
@@ -1373,7 +1387,6 @@ class SalesWorkflowTests(TestCase):
         delete_response = self.client.post(
             f"/admin-portal/shops/{second_shop.pk}/delete/"
         )
-        second_shop.refresh_from_db()
 
         self.assertContains(dashboard, "Active shops")
         self.assertContains(dashboard, "2", html=False)
@@ -1381,13 +1394,8 @@ class SalesWorkflowTests(TestCase):
             shop["id"]: shop for shop in dashboard.context["shop_stock_cards"]
         }
         self.assertEqual(len(shop_cards), 2)
-        self.assertEqual(shop_cards[second_shop.pk]["available_units"], 10)
+        self.assertEqual(shop_cards[second_shop.pk]["available_units"], 8)
         self.assertEqual(shop_cards[self.batch.shop_id]["available_units"], 1000)
-        self.assertContains(
-            dashboard,
-            f'href="/admin-portal/shops/{second_shop.pk}/stock/"',
-            html=False,
-        )
         self.assertEqual(shop_stock.status_code, 200)
         self.assertContains(shop_stock, "THEATRE-1")
         self.assertNotContains(shop_stock, "B-001")
@@ -1396,13 +1404,47 @@ class SalesWorkflowTests(TestCase):
                 row["id"]: row["available_units"]
                 for row in stats_response.json()["shop_stock"]
             }[second_shop.pk],
-            10,
+            8,
         )
         self.assertEqual(shop_page.status_code, 200)
         self.assertContains(shop_page, "Theatre Dispensary")
+        self.assertContains(shop_page, "Delete permanently")
         self.assertEqual(delete_response.status_code, 302)
-        self.assertFalse(second_shop.is_active)
-        self.assertTrue(second_shop.stock_batches.exists())
+        self.assertFalse(Shop.objects.filter(pk=second_shop.pk).exists())
+        self.assertFalse(Product.objects.filter(pk=second_product.pk).exists())
+        self.assertFalse(StockBatch.objects.filter(pk=second_batch.pk).exists())
+        self.assertFalse(Sale.objects.filter(pk=sale.pk).exists())
+        self.assertFalse(SaleBatchAllocation.objects.filter(batch=second_batch).exists())
+        self.assertFalse(assigned_staff.profile.shops.exists())
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=owner,
+                action="shop",
+                details__contains="Permanently deleted shop Theatre Dispensary",
+            ).exists()
+        )
+
+        main_shop = self.batch.shop
+        replacement_shop = Shop.objects.create(name="Replacement Shop")
+        main_shop_response = self.client.post(
+            f"/admin-portal/shops/{main_shop.pk}/delete/"
+        )
+
+        self.assertEqual(main_shop_response.status_code, 302)
+        self.assertFalse(Shop.objects.filter(pk=main_shop.pk).exists())
+        self.assertFalse(Product.objects.filter(pk=self.product.pk).exists())
+        self.assertFalse(StockBatch.objects.filter(pk=self.batch.pk).exists())
+        self.assertTrue(Medicine.objects.filter(pk=self.product.medicine_id).exists())
+        self.assertEqual(default_shop(), replacement_shop.pk)
+        self.assertFalse(Shop.objects.filter(name="Main Chemist").exists())
+        new_staff = get_user_model().objects.create_user(
+            username="replacement-shop-staff",
+            password="test-password",
+        )
+        self.assertEqual(
+            list(new_staff.profile.shops.values_list("pk", flat=True)),
+            [replacement_shop.pk],
+        )
 
     def test_owner_cannot_rename_default_shop(self):
         owner = get_user_model().objects.create_superuser(

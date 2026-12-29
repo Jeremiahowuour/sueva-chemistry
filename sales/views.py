@@ -309,24 +309,27 @@ def shop_edit(request, shop_id):
 @require_POST
 def shop_delete(request, shop_id):
     require_owner(request.user)
-    shop = get_object_or_404(Shop, pk=shop_id)
-    if shop.name == "Main Chemist":
-        messages.error(request, "The Main Chemist shop cannot be deleted.")
-        return redirect("shops")
-    if (
-        shop.products.exists()
-        or shop.stock_batches.exists()
-        or shop.sales.exists()
-        or shop.staff_profiles.exists()
-    ):
-        shop.is_active = False
-        shop.save(update_fields=["is_active", "updated_at"])
-        message = f"{shop.name} was deactivated to preserve its records and assignments."
-    else:
-        message = f"{shop.name} was deleted."
+    with transaction.atomic():
+        shop = get_object_or_404(
+            Shop.objects.select_for_update(),
+            pk=shop_id,
+        )
+        shop_name = shop.name
+        shop.sales.all().delete()
+        shop.stock_batches.all().delete()
+        shop.products.all().delete()
         shop.delete()
-    AuditLog.objects.create(actor=request.user, action="shop", details=message)
-    messages.success(request, message)
+        AuditLog.objects.create(
+            actor=request.user,
+            action="shop",
+            details=f"Permanently deleted shop {shop_name} and its sales and inventory records.",
+        )
+    messages.success(
+        request,
+        f"{shop_name} and its shop-specific products, stock, sales history, "
+        "and staff assignments were permanently deleted. Audit logs and the "
+        "shared medicine catalog were retained.",
+    )
     return redirect("shops")
 
 

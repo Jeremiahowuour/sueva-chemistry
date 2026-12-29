@@ -24,10 +24,14 @@ class Shop(models.Model):
 
 
 def default_shop():
-    shop, _ = Shop.objects.get_or_create(
-        name="Main Chemist",
-        defaults={"is_active": True},
-    )
+    shop = Shop.objects.filter(name="Main Chemist", is_active=True).first()
+    if shop is None:
+        shop = Shop.objects.filter(is_active=True).order_by("name", "pk").first()
+    if shop is None:
+        shop, _ = Shop.objects.get_or_create(
+            name="Main Chemist",
+            defaults={"is_active": True},
+        )
     return shop.pk
 
 
