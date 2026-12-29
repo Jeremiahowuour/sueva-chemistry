@@ -1384,7 +1384,7 @@ class SalesWorkflowTests(TestCase):
         shop_stock = self.client.get(f"/admin-portal/shops/{second_shop.pk}/stock/")
         stats_response = self.client.get("/admin-portal/stats.json")
         shop_page = self.client.get("/admin-portal/shops/")
-        delete_response = self.client.post(
+        active_delete_response = self.client.post(
             f"/admin-portal/shops/{second_shop.pk}/delete/"
         )
 
@@ -1408,6 +1408,22 @@ class SalesWorkflowTests(TestCase):
         )
         self.assertEqual(shop_page.status_code, 200)
         self.assertContains(shop_page, "Theatre Dispensary")
+        self.assertContains(shop_page, "Deactivate")
+        self.assertNotContains(shop_page, "Delete permanently")
+        self.assertEqual(active_delete_response.status_code, 302)
+        self.assertTrue(Shop.objects.filter(pk=second_shop.pk).exists())
+        self.assertTrue(StockBatch.objects.filter(pk=second_batch.pk).exists())
+
+        deactivate_response = self.client.post(
+            f"/admin-portal/shops/{second_shop.pk}/deactivate/"
+        )
+        shop_page = self.client.get("/admin-portal/shops/")
+        self.assertEqual(deactivate_response.status_code, 302)
+        self.assertContains(shop_page, "Delete permanently")
+
+        delete_response = self.client.post(
+            f"/admin-portal/shops/{second_shop.pk}/delete/"
+        )
         self.assertContains(shop_page, "Delete permanently")
         self.assertEqual(delete_response.status_code, 302)
         self.assertFalse(Shop.objects.filter(pk=second_shop.pk).exists())
@@ -1426,10 +1442,14 @@ class SalesWorkflowTests(TestCase):
 
         main_shop = self.batch.shop
         replacement_shop = Shop.objects.create(name="Replacement Shop")
+        main_shop_deactivate_response = self.client.post(
+            f"/admin-portal/shops/{main_shop.pk}/deactivate/"
+        )
         main_shop_response = self.client.post(
             f"/admin-portal/shops/{main_shop.pk}/delete/"
         )
 
+        self.assertEqual(main_shop_deactivate_response.status_code, 302)
         self.assertEqual(main_shop_response.status_code, 302)
         self.assertFalse(Shop.objects.filter(pk=main_shop.pk).exists())
         self.assertFalse(Product.objects.filter(pk=self.product.pk).exists())

@@ -307,6 +307,33 @@ def shop_edit(request, shop_id):
 
 @login_required
 @require_POST
+def shop_deactivate(request, shop_id):
+    require_owner(request.user)
+    with transaction.atomic():
+        shop = get_object_or_404(
+            Shop.objects.select_for_update(),
+            pk=shop_id,
+        )
+        if shop.is_active:
+            shop.is_active = False
+            shop.save(update_fields=["is_active", "updated_at"])
+            AuditLog.objects.create(
+                actor=request.user,
+                action="shop",
+                details=f"Deactivated shop {shop.name}",
+            )
+            messages.success(
+                request,
+                f"{shop.name} was deactivated. Its inventory and sales history "
+                "are preserved. You can now delete it permanently or reactivate it.",
+            )
+        else:
+            messages.info(request, f"{shop.name} is already deactivated.")
+    return redirect("shops")
+
+
+@login_required
+@require_POST
 def shop_delete(request, shop_id):
     require_owner(request.user)
     with transaction.atomic():
@@ -314,6 +341,12 @@ def shop_delete(request, shop_id):
             Shop.objects.select_for_update(),
             pk=shop_id,
         )
+        if shop.is_active:
+            messages.error(
+                request,
+                "Deactivate this shop before permanently deleting it.",
+            )
+            return redirect("shops")
         shop_name = shop.name
         shop.sales.all().delete()
         shop.stock_batches.all().delete()

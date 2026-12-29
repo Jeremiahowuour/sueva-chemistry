@@ -37,6 +37,11 @@ urlpatterns = [
     path("admin-portal/shops/", views.shop_list, name="shops"),
     path("admin-portal/shops/new/", views.shop_create, name="shop_create"),
     path("admin-portal/shops/<int:shop_id>/edit/", views.shop_edit, name="shop_edit"),
+    path(
+        "admin-portal/shops/<int:shop_id>/deactivate/",
+        views.shop_deactivate,
+        name="shop_deactivate",
+    ),
     path("admin-portal/shops/<int:shop_id>/delete/", views.shop_delete, name="shop_delete"),
     path("admin-portal/stats.json", views.management_stats, name="management_stats"),
     path(

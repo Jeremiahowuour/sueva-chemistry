@@ -618,11 +618,3 @@ class ShopForm(forms.ModelForm):
                 "The default Main Chemist shop name cannot be changed."
             )
         return name
-
-    def clean_is_active(self):
-        is_active = self.cleaned_data["is_active"]
-        if self.instance.pk and self.instance.name == "Main Chemist" and not is_active:
-            raise forms.ValidationError(
-                "The Main Chemist shop must stay active as the default location."
-            )
-        return is_active
