@@ -478,7 +478,19 @@ class SalesWorkflowTests(TestCase):
         self.assertEqual(stats["expired_batches"], 1)
         self.assertEqual(stats["expiring_14_batches"], 1)
         self.assertEqual(stats["expiring_30_90_batches"], 2)
+        self.assertEqual(stats["expiring_15_30_batches"], 2)
+        self.assertEqual(stats["expiring_31_90_batches"], 1)
         self.assertEqual(stats["available_units"], 1072)
+        expiring_30 = self.client.get("/admin-portal/alerts/expiring-30/")
+        expiring_90 = self.client.get("/admin-portal/alerts/expiring-90/")
+        self.assertEqual(
+            [row["batch_code"] for row in expiring_30.context["batches"]],
+            ["GAP-15", "WINDOW-30"],
+        )
+        self.assertEqual(
+            [row["batch_code"] for row in expiring_90.context["batches"]],
+            ["WINDOW-90"],
+        )
 
     def test_manager_alert_views_show_batches_without_cost_values(self):
         self.batch.expiry_date = timezone.localdate() - timedelta(days=1)
@@ -530,9 +542,12 @@ class SalesWorkflowTests(TestCase):
         self.assertContains(shop_picker, "Main Chemist")
         self.assertContains(shop_picker, "Town Counter")
         self.assertContains(
-            shop_picker, f'href="/admin-portal/shops/{other_shop.pk}/stock/"'
+            shop_picker,
+            f'href="/admin-portal/shops/{other_shop.pk}/alerts/available-stock/"',
         )
-        self.assertContains(shop_picker, "Stock value at buying cost")
+        self.assertContains(shop_picker, "Buying cost")
+        self.assertContains(shop_picker, "Retail value")
+        self.assertContains(shop_picker, "Wholesale value")
         self.assertEqual(
             next(
                 card["stock_value"]
@@ -549,12 +564,76 @@ class SalesWorkflowTests(TestCase):
             ),
             Decimal("100"),
         )
+        other_card = next(
+            card
+            for card in shop_picker.context["shop_stock_cards"]
+            if card["id"] == other_shop.pk
+        )
+        self.assertEqual(other_card["retail_stock_value"], Decimal("3.00"))
+        self.assertEqual(other_card["wholesale_stock_value"], Decimal("2.160000"))
         self.assertEqual(filtered_stock.status_code, 200)
         batch_rows = list(filtered_stock.context["batches"])
         self.assertEqual(len(batch_rows), 1)
         self.assertEqual(batch_rows[0]["batch_code"], other_batch.batch_code)
         self.assertEqual(batch_rows[0]["shop__name"], other_shop.name)
         self.assertNotContains(filtered_stock, self.batch.batch_code)
+
+    def test_owner_sold_and_profit_alerts_drill_down_to_shop_item_lists(self):
+        shop = Shop.objects.create(name="Clinic Counter")
+        product = self.create_shop_product(shop, medicine=self.product.medicine)
+        StockBatch.objects.create(
+            product=product,
+            shop=shop,
+            batch_code="CLINIC-001",
+            quantity_received=20,
+            quantity_remaining=20,
+            expiry_date=timezone.localdate() + timedelta(days=90),
+            buying_price_per_base_unit=Decimal("0.10"),
+            received_by=self.user,
+        )
+        owner = get_user_model().objects.create_superuser(
+            username="drilldown-owner",
+            password="test-password",
+            email="drilldown-owner@example.com",
+        )
+        sale = create_sale(
+            actor=owner,
+            mode=Sale.Mode.RETAIL,
+            customer_name="",
+            customer_phone="",
+            lines=[(product.pk, 2)],
+            shop=shop,
+        )
+        self.client.force_login(owner)
+
+        for alert_type in (
+            "sold-today",
+            "sold-month",
+            "profit-today",
+            "profit-month",
+        ):
+            picker = self.client.get(f"/admin-portal/alerts/{alert_type}/")
+            self.assertEqual(picker.status_code, 200)
+            shop_card = next(
+                card
+                for card in picker.context["shop_alert_cards"]
+                if card["id"] == shop.pk
+            )
+            self.assertGreater(shop_card.get("sold_units", shop_card.get("profit", 1)), 0)
+            detail = self.client.get(
+                f"/admin-portal/shops/{shop.pk}/alerts/{alert_type}/"
+            )
+            self.assertEqual(detail.status_code, 200)
+            if alert_type.startswith("sold-"):
+                self.assertEqual(
+                    [item["sale_id"] for item in detail.context["sold_items"]],
+                    [sale.pk],
+                )
+            else:
+                profit_items = detail.context["profit_items"]
+                self.assertEqual(len(profit_items), 1)
+                self.assertEqual(profit_items[0]["profit"], Decimal("0.30"))
+                self.assertEqual(profit_items[0]["sale_id"], sale.pk)
 
     def test_owner_only_stats_include_today_and_month_profit(self):
         UserProfile.objects.filter(user=self.user).update(role=UserProfile.Role.OWNER)
@@ -600,6 +679,28 @@ class SalesWorkflowTests(TestCase):
         self.client.force_login(owner)
 
         dashboard = self.client.get("/admin-portal/")
+        overview_html = dashboard.content.decode()
+        card_grid_start = overview_html.index(
+            '<section class="metric-grid alert-grid"'
+        )
+        card_grid_end = overview_html.index("</section>", card_grid_start)
+        card_grid = overview_html[card_grid_start:card_grid_end]
+        ordered_card_paths = [
+            "/admin-portal/alerts/available-stock/",
+            "/admin-portal/alerts/sold-today/",
+            "/admin-portal/alerts/sold-month/",
+            "/admin-portal/alerts/profit-today/",
+            "/admin-portal/alerts/profit-month/",
+            "/admin-portal/alerts/low-stock/",
+            "/admin-portal/alerts/expired/",
+            "/admin-portal/alerts/expiring-14/",
+            "/admin-portal/alerts/expiring-30/",
+            "/admin-portal/alerts/expiring-90/",
+            "/admin-portal/shops/",
+        ]
+        self.assertEqual(card_grid.count('class="metric-card alert-card'), 11)
+        card_positions = [card_grid.index(path) for path in ordered_card_paths]
+        self.assertEqual(card_positions, sorted(card_positions))
         undo_response = self.client.post(f"/admin-portal/sales/{sale.pk}/undo/")
         sale.refresh_from_db()
         earliest.refresh_from_db()
@@ -855,26 +956,26 @@ class SalesWorkflowTests(TestCase):
         self.assertRedirects(response, "/admin-portal/staff/")
         self.assertEqual(new_user.profile.role, UserProfile.Role.RETAIL_CASHIER)
 
-    def test_stock_batch_number_is_optional_and_blank_batch_codes_do_not_collide(self):
-        first = StockBatch.objects.create(
-            product=self.product,
-            batch_code=None,
-            quantity_received=10,
-            quantity_remaining=10,
-            expiry_date=timezone.localdate() + timedelta(days=30),
-            received_by=self.user,
-        )
-        second = StockBatch.objects.create(
-            product=self.product,
-            batch_code=None,
-            quantity_received=5,
-            quantity_remaining=5,
-            expiry_date=timezone.localdate() + timedelta(days=60),
-            received_by=self.user,
+    def test_stock_batch_code_is_required_for_stock_intake(self):
+        form = StockInForm(
+            data={
+                "medicine": self.product.medicine_id,
+                "shop": self.batch.shop_id,
+                "batch_code": "",
+                "expiry_date": timezone.localdate() + timedelta(days=30),
+                "quantity_received": 1,
+                "buying_price_per_base_unit": "0.10",
+                "retail_selling_price": "0.25",
+                "wholesale_selling_price": "0.18",
+                "reorder_level": 0,
+                "retail_safety_reserve": 0,
+                "location": self.batch.location_id,
+            },
+            owner=True,
         )
 
-        self.assertIsNone(first.batch_code)
-        self.assertIsNone(second.batch_code)
+        self.assertFalse(form.is_valid())
+        self.assertIn("batch_code", form.errors)
 
     def test_stock_intake_uses_one_medicine_with_shop_specific_prices(self):
         second_shop = Shop.objects.create(name="Independent Counter")

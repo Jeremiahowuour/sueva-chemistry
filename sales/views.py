@@ -608,6 +608,30 @@ def _shop_stock_rows(today):
                 Value(Decimal("0.00")),
                 output_field=DecimalField(max_digits=20, decimal_places=2),
             ),
+            retail_stock_value=Coalesce(
+                Sum(
+                    ExpressionWrapper(
+                        F("stock_batches__quantity_remaining")
+                        * F("stock_batches__product__retail_selling_price"),
+                        output_field=DecimalField(max_digits=20, decimal_places=2),
+                    ),
+                    filter=sellable_batches,
+                ),
+                Value(Decimal("0.00")),
+                output_field=DecimalField(max_digits=20, decimal_places=2),
+            ),
+            wholesale_stock_value=Coalesce(
+                Sum(
+                    ExpressionWrapper(
+                        F("stock_batches__quantity_remaining")
+                        * F("stock_batches__product__wholesale_selling_price"),
+                        output_field=DecimalField(max_digits=20, decimal_places=6),
+                    ),
+                    filter=sellable_batches,
+                ),
+                Value(Decimal("0.00")),
+                output_field=DecimalField(max_digits=20, decimal_places=6),
+            ),
         )
         .values(
             "id",
@@ -615,8 +639,92 @@ def _shop_stock_rows(today):
             "available_units",
             "available_products",
             "stock_value",
+            "retail_stock_value",
+            "wholesale_stock_value",
         )
     )
+
+
+def _shop_alert_rows(alert_type, today, shop_ids):
+    shops = Shop.objects.filter(pk__in=shop_ids, is_active=True).order_by("name")
+    stock_rows = {
+        row["id"]: row for row in _shop_stock_rows(today)
+    } if alert_type == "available-stock" else {}
+    cards = []
+    for shop in shops:
+        card = {"id": shop.pk, "name": shop.name}
+        if alert_type == "available-stock":
+            card.update(stock_rows.get(shop.pk, {}))
+        elif alert_type in {"sold-today", "sold-month"}:
+            sales = Sale.objects.filter(
+                shop=shop,
+                status=Sale.Status.COMPLETED,
+            )
+            if alert_type == "sold-today":
+                sales = sales.filter(created_at__date=today)
+            else:
+                sales = sales.filter(created_at__date__gte=today.replace(day=1))
+            totals = SaleItem.objects.filter(sale__in=sales).aggregate(
+                units=Coalesce(Sum("quantity_base_units"), Value(0)),
+                lines=Count("pk"),
+            )
+            card.update(
+                sold_units=totals["units"],
+                sold_lines=totals["lines"],
+            )
+        elif alert_type in {"profit-today", "profit-month"}:
+            sales = Sale.objects.filter(shop=shop, status=Sale.Status.COMPLETED)
+            if alert_type == "profit-today":
+                sales = sales.filter(created_at__date=today)
+            else:
+                sales = sales.filter(
+                    created_at__date__gte=today.replace(day=1),
+                    created_at__date__lte=today,
+                )
+            totals = financial_totals(sales)
+            card.update(
+                revenue=totals["revenue"],
+                profit=totals["profit"],
+            )
+        elif alert_type == "low-stock":
+            low_stock = [
+                row
+                for row in _stock_product_rows(today, shop_ids=[shop.pk])
+                if row["stock_units"] <= row["reorder_level"]
+            ]
+            card["low_stock_products"] = len(low_stock)
+        elif alert_type == "expired":
+            batches = StockBatch.objects.filter(
+                shop=shop,
+                status=StockBatch.Status.ACTIVE,
+                quantity_remaining__gt=0,
+                expiry_date__lte=today,
+            )
+            totals = batches.aggregate(
+                batches=Count("pk"),
+                units=Coalesce(Sum("quantity_remaining"), Value(0)),
+            )
+            card.update(batch_count=totals["batches"], units=totals["units"])
+        else:
+            days = {
+                "expiring-14": (1, 14),
+                "expiring-30": (15, 30),
+                "expiring-90": (31, 90),
+            }[alert_type]
+            batches = StockBatch.objects.filter(
+                shop=shop,
+                status=StockBatch.Status.ACTIVE,
+                quantity_remaining__gt=0,
+                expiry_date__gt=today + timedelta(days=days[0] - 1),
+                expiry_date__lte=today + timedelta(days=days[1]),
+            )
+            totals = batches.aggregate(
+                batches=Count("pk"),
+                units=Coalesce(Sum("quantity_remaining"), Value(0)),
+            )
+            card.update(batch_count=totals["batches"], units=totals["units"])
+        cards.append(card)
+    return cards
 
 
 @login_required
@@ -640,7 +748,7 @@ def management(request):
             expiry_date__lte=today + timedelta(days=90),
         )
         .select_related("product")
-        .order_by("expiry_date")
+        .order_by("product__medicine__name", "expiry_date", "pk")
         .values(
             "id",
             "product__medicine__name",
@@ -664,6 +772,14 @@ def management(request):
     if is_owner(request.user):
         context["shop_count"] = Shop.objects.filter(is_active=True).count()
         context["shop_stock_cards"] = _shop_stock_rows(today)
+        stats["retail_stock_value"] = sum(
+            (row["retail_stock_value"] for row in context["shop_stock_cards"]),
+            Decimal("0.00"),
+        )
+        stats["wholesale_stock_value"] = sum(
+            (row["wholesale_stock_value"] for row in context["shop_stock_cards"]),
+            Decimal("0.00"),
+        )
     if is_owner(request.user):
         context["financial_reporting_start_date"] = (
             financial_reporting_start_date()
@@ -691,9 +807,13 @@ def management(request):
         today_sales = Sale.objects.filter(created_at__date=today)
         month_start = today.replace(day=1)
         month_sales = Sale.objects.filter(
+            status=Sale.Status.COMPLETED,
             created_at__date__gte=month_start,
             created_at__date__lte=today,
         )
+        stats["month_sold_units"] = SaleItem.objects.filter(
+            sale__in=month_sales
+        ).aggregate(units=Coalesce(Sum("quantity_base_units"), Value(0)))["units"]
         stats.update(
             {
                 "today_financials": financial_totals(today_sales),
@@ -731,19 +851,30 @@ def management_stats(request):
     if is_owner(request.user):
         stats["shop_count"] = Shop.objects.filter(is_active=True).count()
         stats["shop_stock"] = _shop_stock_rows(today)
+        stats["retail_stock_value"] = sum(
+            (row["retail_stock_value"] for row in stats["shop_stock"]),
+            Decimal("0.00"),
+        )
+        stats["wholesale_stock_value"] = sum(
+            (row["wholesale_stock_value"] for row in stats["shop_stock"]),
+            Decimal("0.00"),
+        )
         stats["financial_reporting_start_date"] = (
             financial_reporting_start_date().isoformat()
         )
         month_start = today.replace(day=1)
+        month_sales = Sale.objects.filter(
+            status=Sale.Status.COMPLETED,
+            created_at__date__gte=month_start,
+            created_at__date__lte=today,
+        )
+        stats["month_sold_units"] = SaleItem.objects.filter(
+            sale__in=month_sales
+        ).aggregate(units=Coalesce(Sum("quantity_base_units"), Value(0)))["units"]
         stats["today_financials"] = financial_totals(
             Sale.objects.filter(created_at__date=today)
         )
-        stats["month_financials"] = financial_totals(
-            Sale.objects.filter(
-                created_at__date__gte=month_start,
-                created_at__date__lte=today,
-            )
-        )
+        stats["month_financials"] = financial_totals(month_sales)
         stats["today_split"] = sales_summary(
             Sale.objects.filter(created_at__date=today)
         )
@@ -758,12 +889,15 @@ def inventory_alert(request, alert_type, shop_id=None):
     titles = {
         "available-stock": "Available stock",
         "sold-today": "Today's sold stock",
+        "sold-month": "This month's sold stock",
         "expired": "Expired & quarantine",
         "expiring-14": "Expiring within 14 days",
+        "expiring-30": "Expiring in 15–30 days",
+        "expiring-90": "Expiring in 31–90 days",
         "expiring-30-90": "Expiring in 30–90 days",
         "low-stock": "Low stock / reorder list",
         "profit-today": "Today's profit breakdown",
-        "profit-month": "Profit since reset",
+        "profit-month": "This month's profit breakdown",
     }
     if alert_type not in titles:
         raise PermissionDenied
@@ -793,20 +927,38 @@ def inventory_alert(request, alert_type, shop_id=None):
         "selected_shop": selected_shop,
         "financial_reporting_start_date": context_financial_start_date,
     }
+    shop_picker_alerts = {
+        "available-stock",
+        "sold-today",
+        "sold-month",
+        "profit-today",
+        "profit-month",
+        "low-stock",
+        "expired",
+        "expiring-14",
+        "expiring-30",
+        "expiring-90",
+    }
+    if (
+        is_owner(request.user)
+        and selected_shop is None
+        and alert_type in shop_picker_alerts
+    ):
+        context["show_shop_picker"] = True
+        context["shop_alert_cards"] = _shop_alert_rows(alert_type, today, shop_ids)
+        if alert_type == "available-stock":
+            context["shop_stock_cards"] = context["shop_alert_cards"]
+        return render(request, "management/alert.html", context)
+    visible_shop_ids = [selected_shop.pk] if selected_shop is not None else shop_ids
     if alert_type == "available-stock":
-        if is_owner(request.user) and selected_shop is None:
-            context["shop_stock_cards"] = _shop_stock_rows(today)
-            return render(request, "management/alert.html", context)
         batches = StockBatch.objects.filter(
             status=StockBatch.Status.ACTIVE,
             quantity_remaining__gt=0,
             expiry_date__gt=today,
             product__active=True,
             product__medicine__active=True,
-            shop_id__in=shop_ids,
+            shop_id__in=visible_shop_ids,
         )
-        if selected_shop is not None:
-            batches = batches.filter(shop_id=selected_shop.pk)
         search = request.GET.get("q", "").strip()
         if search:
             batches = batches.filter(
@@ -814,7 +966,9 @@ def inventory_alert(request, alert_type, shop_id=None):
                 | Q(product__medicine__sku__icontains=search)
                 | Q(batch_code__icontains=search)
             )
-        context["batches"] = batches.values(
+        context["batches"] = batches.order_by(
+            "product__medicine__name", "expiry_date", "pk"
+        ).values(
             "product__medicine__name",
             "product__medicine__sku",
             "product__medicine__base_unit",
@@ -825,11 +979,20 @@ def inventory_alert(request, alert_type, shop_id=None):
             "shop__name",
         )
         context["query"] = search
-    elif alert_type == "sold-today":
-        context["sold_items"] = SaleItem.objects.filter(
+    elif alert_type in {"sold-today", "sold-month"}:
+        sale_items = SaleItem.objects.filter(
             sale__status=Sale.Status.COMPLETED,
-            sale__created_at__date=today,
-            sale__shop_id__in=shop_ids,
+            sale__shop_id__in=visible_shop_ids,
+        )
+        if alert_type == "sold-today":
+            sale_items = sale_items.filter(sale__created_at__date=today)
+        else:
+            sale_items = sale_items.filter(
+                sale__created_at__date__gte=today.replace(day=1),
+                sale__created_at__date__lte=today,
+            )
+        context["sold_items"] = sale_items.order_by(
+            "product_name", "sale__created_at", "pk"
         ).values(
             "sale_id",
             "sale__mode",
@@ -848,10 +1011,8 @@ def inventory_alert(request, alert_type, shop_id=None):
             status=StockBatch.Status.ACTIVE,
             quantity_remaining__gt=0,
             expiry_date__lte=today,
-            shop_id__in=shop_ids,
-            product__active=True,
-            product__medicine__active=True,
-        ).values(
+            shop_id__in=visible_shop_ids,
+        ).order_by("product__medicine__name", "expiry_date", "pk").values(
             "id",
             "product__medicine__name",
             "product__medicine__sku",
@@ -866,10 +1027,8 @@ def inventory_alert(request, alert_type, shop_id=None):
             status=StockBatch.Status.QUARANTINED,
             quantity_remaining__gt=0,
             expiry_date__lte=today,
-            shop_id__in=shop_ids,
-            product__active=True,
-            product__medicine__active=True,
-        ).values(
+            shop_id__in=visible_shop_ids,
+        ).order_by("product__medicine__name", "expiry_date", "pk").values(
             "product__medicine__name",
             "product__medicine__sku",
             "product__medicine__base_unit",
@@ -879,34 +1038,27 @@ def inventory_alert(request, alert_type, shop_id=None):
             "location__name",
             "shop__name",
         )
-    elif alert_type == "expiring-14":
-        context["batches"] = StockBatch.objects.filter(
+    elif alert_type in {"expiring-14", "expiring-30", "expiring-90", "expiring-30-90"}:
+        date_window = {
+            "expiring-14": (today, today + timedelta(days=14)),
+            "expiring-30": (today + timedelta(days=14), today + timedelta(days=30)),
+            "expiring-90": (today + timedelta(days=30), today + timedelta(days=90)),
+            "expiring-30-90": (
+                today + timedelta(days=29),
+                today + timedelta(days=90),
+            ),
+        }[alert_type]
+        batches = StockBatch.objects.filter(
             status=StockBatch.Status.ACTIVE,
             quantity_remaining__gt=0,
-            expiry_date__gt=today,
-            expiry_date__lte=today + timedelta(days=14),
-            shop_id__in=shop_ids,
-            product__active=True,
-            product__medicine__active=True,
-        ).values(
-            "product__medicine__name",
-            "product__medicine__sku",
-            "product__medicine__base_unit",
-            "batch_code",
-            "quantity_remaining",
-            "expiry_date",
-            "location__name",
-            "shop__name",
+            expiry_date__gt=date_window[0],
+            expiry_date__lte=date_window[1],
+            shop_id__in=visible_shop_ids,
         )
-    elif alert_type == "expiring-30-90":
-        context["batches"] = StockBatch.objects.filter(
-            status=StockBatch.Status.ACTIVE,
-            quantity_remaining__gt=0,
-            expiry_date__gte=today + timedelta(days=30),
-            expiry_date__lte=today + timedelta(days=90),
-            shop_id__in=shop_ids,
-            product__active=True,
-            product__medicine__active=True,
+        if alert_type == "expiring-14":
+            batches = batches.filter(expiry_date__gt=today)
+        context["batches"] = batches.order_by(
+            "product__medicine__name", "expiry_date", "pk"
         ).values(
             "product__medicine__name",
             "product__medicine__sku",
@@ -920,12 +1072,12 @@ def inventory_alert(request, alert_type, shop_id=None):
     elif alert_type == "low-stock":
         context["products"] = [
             row
-            for row in _stock_product_rows(today, shop_ids=shop_ids)
+            for row in _stock_product_rows(today, shop_ids=visible_shop_ids)
             if row["stock_units"] <= row["reorder_level"]
         ]
     elif alert_type in {"profit-today", "profit-month"}:
         queryset = Sale.objects.filter(status=Sale.Status.COMPLETED)
-        queryset = queryset.filter(shop_id__in=shop_ids)
+        queryset = queryset.filter(shop_id__in=visible_shop_ids)
         if alert_type == "profit-today":
             queryset = queryset.filter(created_at__date=today)
         else:
@@ -935,6 +1087,24 @@ def inventory_alert(request, alert_type, shop_id=None):
             )
         context["split"] = sales_summary(queryset)
         context["totals"] = financial_totals(queryset)
+        context["profit_items"] = []
+        for item in SaleItem.objects.filter(sale__in=queryset).order_by(
+            "product_name", "sale__created_at", "pk"
+        ).values(
+            "product_name",
+            "sale_id",
+            "sale__created_at",
+            "sale__mode",
+            "quantity",
+            "sales_unit",
+            "quantity_base_units",
+            "revenue",
+            "cost",
+        ):
+            item["profit"] = max(
+                Decimal("0.00"), item["revenue"] - item["cost"]
+            )
+            context["profit_items"].append(item)
     return render(request, "management/alert.html", context)
 
 
@@ -994,7 +1164,9 @@ def shared_stock_list(request):
         product__active=True,
         product__medicine__active=True,
         shop_id__in=shop_ids,
-    ).select_related("product__medicine", "location", "shop")
+    ).select_related("product__medicine", "location", "shop").order_by(
+        "product__medicine__name", "expiry_date", "pk"
+    )
     search = request.GET.get("q", "").strip()
     if search:
         batches = batches.filter(
@@ -1014,7 +1186,7 @@ def owner_stock_list(request):
     require_owner(request.user)
     batches = StockBatch.objects.select_related(
         "product__medicine", "location", "received_by", "shop"
-    )
+    ).order_by("product__medicine__name", "expiry_date", "pk")
     return render(request, "management/stock.html", {"batches": batches})
 
 

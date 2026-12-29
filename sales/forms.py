@@ -71,7 +71,7 @@ class StockInForm(forms.Form):
         queryset=Shop.objects.filter(is_active=True),
         label="Shop",
     )
-    batch_code = forms.CharField(max_length=64, required=False)
+    batch_code = forms.CharField(max_length=64)
     expiry_date = forms.DateField(widget=forms.DateInput(attrs={"type": "date"}))
     quantity_received = forms.IntegerField(min_value=1)
     buying_price_per_base_unit = forms.DecimalField(
@@ -197,7 +197,7 @@ class StockInForm(forms.Form):
             raise forms.ValidationError(
                 "This batch number is already recorded for this medicine."
             )
-        return batch_code or None
+        return batch_code
 
     def save(self, commit=True):
         medicine = self.cleaned_data["medicine"]
@@ -511,8 +511,8 @@ class StockBatchEditForm(forms.ModelForm):
         )
 
     def clean_batch_code(self):
-        batch_code = (self.cleaned_data.get("batch_code") or "").strip() or None
-        if batch_code and StockBatch.objects.filter(
+        batch_code = self.cleaned_data["batch_code"].strip()
+        if StockBatch.objects.filter(
             product=self.instance.product,
             shop=self.cleaned_data.get("shop"),
             batch_code=batch_code,

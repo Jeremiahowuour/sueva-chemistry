@@ -45,6 +45,11 @@ urlpatterns = [
         name="inventory_alert",
     ),
     path(
+        "admin-portal/shops/<int:shop_id>/alerts/<str:alert_type>/",
+        views.inventory_alert,
+        name="shop_inventory_alert",
+    ),
+    path(
         "admin-portal/shops/<int:shop_id>/stock/",
         views.inventory_alert,
         {"alert_type": "available-stock"},

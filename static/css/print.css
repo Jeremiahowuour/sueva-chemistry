@@ -3,6 +3,15 @@
     margin: 4mm;
   }
 
+  .receipt .table-wrap {
+    overflow: visible;
+    border: 0;
+  }
+
+  .receipt .data-table {
+    min-width: 0;
+  }
+
   .receipt.retail {
     width: 72mm;
     max-width: 72mm;

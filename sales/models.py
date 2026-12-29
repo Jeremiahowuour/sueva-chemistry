@@ -287,7 +287,7 @@ class StockBatch(models.Model):
         related_name="batches",
         default=default_stock_location,
     )
-    batch_code = models.CharField(max_length=64, blank=True, null=True)
+    batch_code = models.CharField(max_length=64)
     quantity_received = models.PositiveIntegerField()
     quantity_remaining = models.PositiveIntegerField()
     expiry_date = models.DateField()

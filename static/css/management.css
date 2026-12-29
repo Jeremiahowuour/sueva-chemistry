@@ -153,3 +153,31 @@
     justify-content: stretch;
   }
 }
+
+.alert-card {
+  background: #fff;
+}
+
+.alert-card:hover {
+  border-color: #c7d9ce;
+  box-shadow: 0 10px 24px rgb(21 44 41 / 8%);
+}
+
+.alert-red {
+  border-top: 3px solid #b98279;
+}
+
+.alert-orange,
+.alert-yellow,
+.shops-card {
+  border-top: 3px solid #c9d9ce;
+}
+
+.alert-card.alert-red strong {
+  color: #8d5149;
+}
+
+.alert-card.alert-orange strong,
+.alert-card.alert-yellow strong {
+  color: #285d47;
+}

@@ -453,10 +453,28 @@ def inventory_kpis(*, shop_ids=None, today=None):
         expiry_date__gte=today + timedelta(days=30),
         expiry_date__lte=today + timedelta(days=90),
     )
+    expiring_15_30_batches = StockBatch.objects.filter(
+        status=StockBatch.Status.ACTIVE,
+        quantity_remaining__gt=0,
+        expiry_date__gt=today + timedelta(days=14),
+        expiry_date__lte=today + timedelta(days=30),
+    )
+    expiring_31_90_batches = StockBatch.objects.filter(
+        status=StockBatch.Status.ACTIVE,
+        quantity_remaining__gt=0,
+        expiry_date__gt=today + timedelta(days=30),
+        expiry_date__lte=today + timedelta(days=90),
+    )
     if shop_ids is not None:
         expired_batches = expired_batches.filter(shop_id__in=shop_ids)
         expiring_14_batches = expiring_14_batches.filter(shop_id__in=shop_ids)
         expiring_30_90_batches = expiring_30_90_batches.filter(shop_id__in=shop_ids)
+        expiring_15_30_batches = expiring_15_30_batches.filter(
+            shop_id__in=shop_ids
+        )
+        expiring_31_90_batches = expiring_31_90_batches.filter(
+            shop_id__in=shop_ids
+        )
     low_stock_count = 0
     for shop_id in active_shop_ids:
         shop_stock_filter = Q(
@@ -488,6 +506,8 @@ def inventory_kpis(*, shop_ids=None, today=None):
         "expired_batches": expired_batches.count(),
         "expiring_14_batches": expiring_14_batches.count(),
         "expiring_30_90_batches": expiring_30_90_batches.count(),
+        "expiring_15_30_batches": expiring_15_30_batches.count(),
+        "expiring_31_90_batches": expiring_31_90_batches.count(),
         "low_stock_products": low_stock_count,
     }
 

@@ -1,8 +1,31 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} · Sueva Enterprises{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">MANAGEMENT PORTAL</p><h1>{{ title }}</h1><p class="muted">{% if selected_shop %}Shop inventory · {{ selected_shop.name }}{% else %}All accessible shops{% endif %} · {{ today|date:"d M Y" }}</p></div><a class="text-action" href="{% url 'management' %}">← Management dashboard</a></div>
-{% if alert_type == "available-stock" %}
+<div class="page-heading"><div><p class="eyebrow">MANAGEMENT PORTAL</p><h1>{{ title }}</h1><p class="muted">{% if selected_shop %}{{ selected_shop.name }}{% else %}All accessible shops{% endif %} · {{ today|date:"d M Y" }}</p></div><div class="management-actions">{% if selected_shop and is_owner %}<a class="text-action" href="{% url 'inventory_alert' alert_type=alert_type %}">← All shops</a>{% endif %}<a class="text-action" href="{% url 'management' %}">← Management dashboard</a></div></div>
+{% if show_shop_picker %}
+<section class="shop-card-grid" aria-label="{{ title }} by shop">
+  {% for shop in shop_alert_cards %}
+  <a class="panel shop-management-card" href="{% url 'shop_inventory_alert' shop_id=shop.id alert_type=alert_type %}">
+    <div class="shop-card-heading"><div><span class="shop-icon" aria-hidden="true">▦</span><div><h2>{{ shop.name }}</h2><span class="shop-usage">{{ title }}</span></div></div><span aria-hidden="true">→</span></div>
+    {% if alert_type == "available-stock" %}
+      <p class="shop-address">{{ shop.available_units }} sellable units</p>
+      <p class="shop-phone">{{ shop.available_products }} active medicines with stock</p>
+      <p class="shop-phone">Retail value: <strong>KSh {{ shop.retail_stock_value|floatformat:2 }}</strong></p>
+      <p class="shop-phone">Wholesale value: <strong>KSh {{ shop.wholesale_stock_value|floatformat:2 }}</strong></p>
+      <p class="shop-phone">Buying cost: <strong>KSh {{ shop.stock_value|floatformat:2 }}</strong></p>
+    {% elif alert_type == "sold-today" or alert_type == "sold-month" %}
+      <p class="shop-address">{{ shop.sold_units }} units sold</p><p class="shop-phone">{{ shop.sold_lines }} sale lines</p>
+    {% elif alert_type == "profit-today" or alert_type == "profit-month" %}
+      <p class="shop-address">Net profit: <strong>KSh {{ shop.profit|floatformat:2 }}</strong></p><p class="shop-phone">Revenue: KSh {{ shop.revenue|floatformat:2 }}</p>
+    {% elif alert_type == "low-stock" %}
+      <p class="shop-address">{{ shop.low_stock_products }} products to reorder</p>
+    {% else %}
+      <p class="shop-address">{{ shop.batch_count }} batches · {{ shop.units }} units</p>
+    {% endif %}
+  </a>
+  {% empty %}<p class="empty-state">No active shops are available.</p>{% endfor %}
+</section>
+{% elif alert_type == "available-stock" %}
 {% if is_owner and not selected_shop %}
 <section class="shop-card-grid" aria-label="Available stock by shop">
   {% for shop in shop_stock_cards %}
@@ -26,16 +49,16 @@
   </tbody></table></div>
 </section>
 {% endif %}
-{% elif alert_type == "sold-today" %}
+{% elif alert_type == "sold-today" or alert_type == "sold-month" %}
 <section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Shop</th><th>Mode</th><th>Customer / clinic</th><th>Medicine</th><th>Qty</th><th>Base units</th><th>Revenue</th><th>Cashier</th></tr></thead><tbody>
-{% for item in sold_items %}<tr><td>{{ item.sale__created_at|date:"H:i" }}</td><td>{{ item.sale__shop__name }}</td><td><span class="mode-badge {{ item.sale__mode }}">{{ item.sale__mode }}</span></td><td>{{ item.sale__customer_name|default:"Walk-in" }}</td><td>{{ item.product_name }}</td><td>{{ item.quantity }} {{ item.sales_unit }}</td><td>{{ item.quantity_base_units }}</td><td>{{ item.revenue|floatformat:2 }}</td><td>{{ item.sale__sold_by__username }}</td></tr>{% empty %}<tr><td colspan="9" class="empty-state">No completed sales today.</td></tr>{% endfor %}
+{% for item in sold_items %}<tr><td>{{ item.sale__created_at|date:"d M Y H:i" }}</td><td>{{ item.sale__shop__name }}</td><td><span class="mode-badge {{ item.sale__mode }}">{{ item.sale__mode }}</span></td><td>{{ item.sale__customer_name|default:"Walk-in" }}</td><td>{{ item.product_name }}</td><td>{{ item.quantity }} {{ item.sales_unit }}</td><td>{{ item.quantity_base_units }}</td><td>{{ item.revenue|floatformat:2 }}</td><td>{{ item.sale__sold_by__username }}</td></tr>{% empty %}<tr><td colspan="9" class="empty-state">No completed sales in this period.</td></tr>{% endfor %}
 </tbody></table></div></section>
 {% elif alert_type == "expired" %}
 <section class="panel"><div class="panel-head"><div><h2>Expired active batches</h2><p class="muted">Quarantining or disposing removes stock from saleable inventory.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Shop</th><th>Medicine</th><th>SKU</th><th>Batch</th><th>Quantity</th><th>Expired</th><th>Location</th><th>Action</th></tr></thead><tbody>
 {% for batch in batches %}<tr><td>{{ batch.shop__name }}</td><td>{{ batch.product__medicine__name }}</td><td>{{ batch.product__medicine__sku }}</td><td>{{ batch.batch_code|default:"—" }}</td><td>{{ batch.quantity_remaining }} {{ batch.product__medicine__base_unit }}</td><td>{{ batch.expiry_date|date:"d M Y" }}</td><td>{{ batch.location__name }}</td><td>{% if can_manage %}<div class="batch-actions"><form method="post" action="{% url 'expired_batch_action' batch_id=batch.id %}">{% csrf_token %}<button class="button secondary" name="action" value="quarantined" type="submit">Quarantine</button></form><form method="post" action="{% url 'expired_batch_action' batch_id=batch.id %}">{% csrf_token %}<button class="button danger-button" name="action" value="disposed" type="submit">Dispose</button></form></div>{% else %}Manager action required{% endif %}</td></tr>{% empty %}<tr><td colspan="8" class="empty-state">No active expired batches to quarantine.</td></tr>{% endfor %}
 </tbody></table></div></section>
 {% if quarantined_batches %}<section class="panel recent-panel"><div class="panel-head"><div><h2>Already quarantined</h2><p class="muted">These batches are excluded from saleable inventory.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Shop</th><th>Medicine</th><th>Batch</th><th>Quantity</th><th>Expired</th><th>Location</th></tr></thead><tbody>{% for batch in quarantined_batches %}<tr><td>{{ batch.shop__name }}</td><td>{{ batch.product__medicine__name }}</td><td>{{ batch.batch_code|default:"—" }}</td><td>{{ batch.quantity_remaining }} {{ batch.product__medicine__base_unit }}</td><td>{{ batch.expiry_date|date:"d M Y" }}</td><td>{{ batch.location__name }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
-{% elif alert_type == "expiring-14" or alert_type == "expiring-30-90" %}
+{% elif alert_type == "expiring-14" or alert_type == "expiring-30" or alert_type == "expiring-90" or alert_type == "expiring-30-90" %}
 <section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Shop</th><th>Medicine</th><th>SKU</th><th>Batch</th><th>Quantity</th><th>Expiry date</th><th>Location</th></tr></thead><tbody>
 {% for batch in batches %}<tr><td>{{ batch.shop__name }}</td><td>{{ batch.product__medicine__name }}</td><td>{{ batch.product__medicine__sku }}</td><td>{{ batch.batch_code|default:"—" }}</td><td>{{ batch.quantity_remaining }} {{ batch.product__medicine__base_unit }}</td><td><span class="status {% if alert_type == 'expiring-14' %}urgent{% else %}warning{% endif %}">{{ batch.expiry_date|date:"d M Y" }}</span></td><td>{{ batch.location__name }}</td></tr>{% empty %}<tr><td colspan="7" class="empty-state">No active batches in this expiry window.</td></tr>{% endfor %}
 </tbody></table></div></section>
@@ -45,6 +68,9 @@
 </tbody></table></div></section>
 {% elif alert_type == "profit-today" or alert_type == "profit-month" %}
 <section class="metric-grid two"><article class="metric-card retail-accent"><span class="metric-label">Retail</span><strong>Net profit {{ split.retail.profit|floatformat:2 }}</strong><small>Revenue {{ split.retail.revenue|floatformat:2 }}</small></article><article class="metric-card wholesale-accent"><span class="metric-label">Wholesale</span><strong>Net profit {{ split.wholesale.profit|floatformat:2 }}</strong><small>Revenue {{ split.wholesale.revenue|floatformat:2 }}</small></article></section>
-<section class="panel"><div class="panel-head"><div><h2>Combined total</h2><p class="muted">{% if alert_type == "profit-today" %}Completed sales today{% else %}Completed sales since {{ financial_reporting_start_date|date:"d M Y" }}; earlier sales remain in history{% endif %}</p></div></div><div class="profit-summary"><div><span>Revenue</span><strong>{{ totals.revenue|floatformat:2 }}</strong></div><div><span>Net profit</span><strong>{{ totals.profit|floatformat:2 }}</strong></div></div></section>
+<section class="panel"><div class="panel-head"><div><h2>Combined total</h2><p class="muted">{% if alert_type == "profit-today" %}Completed sales today{% else %}Completed sales this calendar month (reporting starts {{ financial_reporting_start_date|date:"d M Y" }}){% endif %}</p></div></div><div class="profit-summary"><div><span>Revenue</span><strong>KSh {{ totals.revenue|floatformat:2 }}</strong></div><div><span>Net profit</span><strong>KSh {{ totals.profit|floatformat:2 }}</strong></div></div></section>
+<section class="panel"><div class="panel-head"><div><h2>Sales contributing to profit</h2><p class="muted">Itemized completed sales; values are shown only to the Owner.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Sale</th><th>Mode</th><th>Medicine</th><th>Quantity</th><th>Revenue</th><th>Net profit</th></tr></thead><tbody>
+{% for item in profit_items %}<tr><td>{{ item.sale__created_at|date:"d M Y H:i" }}</td><td>#{{ item.sale_id }}</td><td><span class="mode-badge {{ item.sale__mode }}">{{ item.sale__mode }}</span></td><td>{{ item.product_name }}</td><td>{{ item.quantity }} {{ item.sales_unit }} ({{ item.quantity_base_units }} units)</td><td>KSh {{ item.revenue|floatformat:2 }}</td><td>KSh {{ item.profit|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="7" class="empty-state">No completed sale items in this period.</td></tr>{% endfor %}
+</tbody></table></div></section>
 {% endif %}
 {% endblock %}
