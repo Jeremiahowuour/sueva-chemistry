@@ -120,6 +120,13 @@ class StockInForm(forms.Form):
             if shops.count() == 1:
                 self.fields["shop"].initial = shops.first()
         self.fields["medicine"].queryset = Medicine.objects.filter(active=True)
+        self.fields["medicine"].widget.attrs.update(
+            {
+                "style": "display:none",
+                "aria-hidden": "true",
+                "tabindex": "-1",
+            }
+        )
         self.fields["location"].queryset = StockLocation.objects.filter(active=True)
         default_location = StockLocation.objects.filter(
             name="Main Chemist", active=True

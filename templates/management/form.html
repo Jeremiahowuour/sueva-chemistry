@@ -6,9 +6,131 @@
   <form method="post" class="form-stack">{% csrf_token %}
     {% if form.non_field_errors %}<div class="form-error">{{ form.non_field_errors }}</div>{% endif %}
     {% for field in form %}
-      <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %}<span class="required"> *</span>{% endif %}</label>{{ field }}{% if field.help_text %}<small class="muted">{{ field.help_text|safe }}</small>{% endif %}{% for error in field.errors %}<small class="form-error">{{ error }}</small>{% endfor %}</div>
+      <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %}<span class="required"> *</span>{% endif %}</label>
+        {% if title == "Receive stock" and field.name == "medicine" %}
+        <div class="medicine-autocomplete stock-medicine-picker">
+          <input id="stock-medicine-search" class="medicine-search stock-medicine-search" type="search" placeholder="Choose or search medicine" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="stock-medicine-suggestions" aria-expanded="false">
+          {{ field }}
+          <div id="stock-medicine-suggestions" class="medicine-suggestions" role="listbox" aria-label="Medicine search results"></div>
+        </div>
+        {% else %}{{ field }}{% endif %}
+        {% if field.help_text %}<small class="muted">{{ field.help_text|safe }}</small>{% endif %}{% for error in field.errors %}<small class="form-error">{{ error }}</small>{% endfor %}
+      </div>
     {% endfor %}
     <div class="form-actions"><a class="button secondary" href="{% if cancel_url %}{% url cancel_url %}{% else %}{% url 'management' %}{% endif %}">Cancel</a><button class="button primary" type="submit">Save changes</button></div>
   </form>
 </section>
+{% endblock %}
+{% block scripts %}
+{% if title == "Receive stock" %}
+<script>
+(() => {
+  const picker = document.querySelector(".stock-medicine-picker");
+  if (!picker) return;
+  const search = picker.querySelector(".stock-medicine-search");
+  const select = picker.querySelector("select");
+  const suggestions = picker.querySelector(".medicine-suggestions");
+  const form = picker.closest("form");
+  const field = picker.closest(".field");
+  const options = [...select.options].filter((option) => option.value);
+  const closeSuggestions = () => {
+    suggestions.replaceChildren();
+    picker.classList.remove("has-suggestions");
+    field.classList.remove("has-open-picker");
+    search.setAttribute("aria-expanded", "false");
+    search.removeAttribute("aria-activedescendant");
+  };
+  const choose = (option) => {
+    select.value = option.value;
+    search.value = option.textContent.trim();
+    search.setCustomValidity("");
+    closeSuggestions();
+  };
+  const renderSuggestions = (query = search.value) => {
+    const term = query.trim().toLocaleLowerCase();
+    suggestions.replaceChildren();
+    picker.classList.add("has-suggestions");
+    field.classList.add("has-open-picker");
+    search.removeAttribute("aria-activedescendant");
+    search.setAttribute("aria-expanded", "true");
+    const matches = options.filter((option) =>
+      !term || option.textContent.toLocaleLowerCase().includes(term)
+    );
+    matches.forEach((option) => {
+      const result = document.createElement("button");
+      result.type = "button";
+      result.className = "medicine-suggestion";
+      result.id = `stock-medicine-option-${suggestions.childElementCount}`;
+      result.setAttribute("role", "option");
+      result.setAttribute("aria-selected", "false");
+      result.textContent = option.textContent.trim();
+      result.addEventListener("click", () => choose(option));
+      suggestions.appendChild(result);
+    });
+    if (!matches.length) {
+      const empty = document.createElement("div");
+      empty.className = "medicine-suggestion medicine-suggestion-hint";
+      empty.textContent = "No matching medicines.";
+      suggestions.appendChild(empty);
+    }
+  };
+
+  picker.classList.add("is-enhanced");
+  search.hidden = false;
+  search.required = select.required;
+  select.required = false;
+  field.querySelector("label").htmlFor = search.id;
+  const selected = options.find((option) => option.value === select.value);
+  if (selected) search.value = selected.textContent.trim();
+
+  search.addEventListener("input", () => {
+    select.value = "";
+    search.setCustomValidity("");
+    renderSuggestions();
+  });
+  search.addEventListener("focus", () => {
+    search.select();
+    renderSuggestions("");
+  });
+  search.addEventListener("keydown", (event) => {
+    const results = [...suggestions.querySelectorAll('[role="option"]')];
+    const activeIndex = results.findIndex(
+      (result) => result.id === search.getAttribute("aria-activedescendant")
+    );
+    if (event.key === "Escape") {
+      closeSuggestions();
+    } else if (event.key === "ArrowDown" && results.length) {
+      event.preventDefault();
+      const next = results[(activeIndex + 1) % results.length];
+      results.forEach((result) => result.setAttribute("aria-selected", "false"));
+      next.setAttribute("aria-selected", "true");
+      search.setAttribute("aria-activedescendant", next.id);
+    } else if (event.key === "ArrowUp" && results.length) {
+      event.preventDefault();
+      const next = results[
+        activeIndex <= 0 ? results.length - 1 : activeIndex - 1
+      ];
+      results.forEach((result) => result.setAttribute("aria-selected", "false"));
+      next.setAttribute("aria-selected", "true");
+      search.setAttribute("aria-activedescendant", next.id);
+    } else if (event.key === "Enter" && results.length) {
+      event.preventDefault();
+      const active = results.find(
+        (result) => result.id === search.getAttribute("aria-activedescendant")
+      );
+      (active || results[0]).click();
+    }
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!picker.contains(event.target)) closeSuggestions();
+  });
+  form.addEventListener("submit", (event) => {
+    if (select.value) return;
+    event.preventDefault();
+    search.setCustomValidity("Choose a medicine from the search results.");
+    search.reportValidity();
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

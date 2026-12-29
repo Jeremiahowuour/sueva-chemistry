@@ -597,6 +597,64 @@ select {
   background-color: #c8e0d0;
 }
 
+.medicine-suggestions {
+  border-color: #dce6df;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 10px 24px rgb(21 44 41 / 12%);
+}
+
+.medicine-suggestion {
+  border-bottom-color: #edf1ee;
+  background: #fff;
+  color: #243b31;
+}
+
+.medicine-suggestion:hover,
+.medicine-suggestion:focus,
+.medicine-suggestion[aria-selected="true"] {
+  background: #f0f5f1;
+  color: #195c4b;
+}
+
+.medicine-suggestion-hint {
+  color: #718078;
+  cursor: default;
+}
+
+.stock-medicine-picker::after {
+  content: none;
+}
+
+.stock-medicine-picker.is-enhanced select {
+  display: none;
+}
+
+.stock-medicine-search {
+  margin: 0;
+}
+
+.stock-medicine-picker .medicine-suggestions {
+  position: static;
+  width: 100%;
+  max-width: 100%;
+  max-height: 260px;
+  margin-top: -1px;
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  overflow-y: auto;
+}
+
+.stock-medicine-picker.has-suggestions .stock-medicine-search {
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.form-stack > .field.has-open-picker {
+  grid-column: 1 / -1;
+}
+
 .quick-links > a {
   display: flex;
   align-items: center;

@@ -977,6 +977,28 @@ class SalesWorkflowTests(TestCase):
         self.assertFalse(form.is_valid())
         self.assertIn("batch_code", form.errors)
 
+    def test_stock_intake_medicine_field_provides_searchable_picker(self):
+        owner = get_user_model().objects.create_superuser(
+            username="search-owner",
+            password="test-password",
+            email="search-owner@example.com",
+        )
+        self.client.force_login(owner)
+
+        response = self.client.get("/admin-portal/stock-in/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="stock-medicine-search"')
+        self.assertContains(response, 'role="combobox"')
+        self.assertContains(response, 'role="listbox"')
+        self.assertContains(response, 'name="medicine"')
+        self.assertContains(response, "Choose or search medicine")
+        self.assertNotContains(response, 'aria-expanded="false" hidden')
+        self.assertEqual(
+            response.context["form"].fields["medicine"].widget.attrs["style"],
+            "display:none",
+        )
+
     def test_stock_intake_uses_one_medicine_with_shop_specific_prices(self):
         second_shop = Shop.objects.create(name="Independent Counter")
         owner = get_user_model().objects.create_superuser(
