@@ -494,6 +494,7 @@ def inventory_kpis(*, shop_ids=None, today=None):
                     Value(0),
                 )
             )
+            .filter(sellable_units__gt=0)
             .filter(sellable_units__lte=F("reorder_level"))
             .count()
         )

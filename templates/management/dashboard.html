@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load humanize %}
 {% block title %}Management portal · Sueva Enterprises{% endblock %}
 {% block content %}
 <div class="page-heading">
@@ -9,11 +10,11 @@
 </div>
 <section class="metric-grid alert-grid" data-stats-url="{% url 'management_stats' %}">
   {% if is_owner %}
-  <a class="metric-card alert-card" href="{% url 'inventory_alert' alert_type='available-stock' %}"><span class="metric-label">Available stock · all shops</span><strong><span data-stat="available_units">{{ stats.available_units }}</span> <small>units</small></strong><small>Retail KSh <span data-stat="retail_stock_value">{{ stats.retail_stock_value|floatformat:2 }}</span> · Wholesale KSh <span data-stat="wholesale_stock_value">{{ stats.wholesale_stock_value|floatformat:2 }}</span></small></a>
+  <a class="metric-card alert-card" href="{% url 'inventory_alert' alert_type='available-stock' %}"><span class="metric-label">Available stock · all shops</span><strong><span data-stat="available_units">{{ stats.available_units }}</span> <small>units</small></strong><small>Retail KSh <span data-stat="retail_stock_value">{{ stats.retail_stock_value|floatformat:2|intcomma }}</span> · Wholesale KSh <span data-stat="wholesale_stock_value">{{ stats.wholesale_stock_value|floatformat:2|intcomma }}</span></small></a>
   <a class="metric-card alert-card" href="{% url 'inventory_alert' alert_type='sold-today' %}"><span class="metric-label">Today's sold stock</span><strong><span data-stat="sold_units">{{ stats.sold_units }}</span> <small>units</small></strong><small>Retail <span data-stat="sold_retail_units">{{ stats.sold_retail_units }}</span> · Wholesale <span data-stat="sold_wholesale_units">{{ stats.sold_wholesale_units }}</span></small></a>
   <a class="metric-card alert-card" href="{% url 'inventory_alert' alert_type='sold-month' %}"><span class="metric-label">This month's sold stock</span><strong><span data-stat="month_sold_units">{{ stats.month_sold_units }}</span> <small>units</small></strong><small>Calendar month</small></a>
-  <a class="metric-card alert-card owner-profit retail-accent" href="{% url 'inventory_alert' alert_type='profit-today' %}"><span class="metric-label">Today's net profit</span><strong>KSh <span data-financial="today_profit">{{ stats.today_financials.profit|floatformat:2 }}</span></strong><small>Revenue KSh <span data-financial="today_revenue">{{ stats.today_financials.revenue|floatformat:2 }}</span> · Retail / wholesale breakdown</small></a>
-  <a class="metric-card alert-card owner-profit wholesale-accent" href="{% url 'inventory_alert' alert_type='profit-month' %}"><span class="metric-label">This month's net profit</span><strong>KSh <span data-financial="month_profit">{{ stats.month_financials.profit|floatformat:2 }}</span></strong><small>Revenue KSh <span data-financial="month_revenue">{{ stats.month_financials.revenue|floatformat:2 }}</span> · Reporting from {{ financial_reporting_start_date|date:"d M Y" }}</small></a>
+  <a class="metric-card alert-card owner-profit retail-accent" href="{% url 'inventory_alert' alert_type='profit-today' %}"><span class="metric-label">Today's net profit</span><strong>KSh <span data-financial="today_profit">{{ stats.today_financials.profit|floatformat:2|intcomma }}</span></strong><small>Revenue KSh <span data-financial="today_revenue">{{ stats.today_financials.revenue|floatformat:2|intcomma }}</span> · Retail / wholesale breakdown</small></a>
+  <a class="metric-card alert-card owner-profit wholesale-accent" href="{% url 'inventory_alert' alert_type='profit-month' %}"><span class="metric-label">This month's net profit</span><strong>KSh <span data-financial="month_profit">{{ stats.month_financials.profit|floatformat:2|intcomma }}</span></strong><small>Revenue KSh <span data-financial="month_revenue">{{ stats.month_financials.revenue|floatformat:2|intcomma }}</span> · Reporting from {{ financial_reporting_start_date|date:"d M Y" }}</small></a>
   <a class="metric-card alert-card" href="{% url 'inventory_alert' alert_type='low-stock' %}"><span class="metric-label">Low stock</span><strong data-stat="low_stock_products">{{ stats.low_stock_products }}</strong><small>At or below reorder level</small></a>
   <a class="metric-card alert-card alert-red" href="{% url 'inventory_alert' alert_type='expired' %}"><span class="metric-label">Expired stock</span><strong data-stat="expired_batches">{{ stats.expired_batches }}</strong><small>Active batches need quarantine/disposal</small></a>
   <a class="metric-card alert-card alert-orange" href="{% url 'inventory_alert' alert_type='expiring-14' %}"><span class="metric-label">Expiring within 14 days</span><strong data-stat="expiring_14_batches">{{ stats.expiring_14_batches }}</strong><small>Urgent clearance attention</small></a>
@@ -68,7 +69,7 @@
       <td><span class="mode-badge {{ sale.mode }}">{{ sale.mode }}</span></td>
       <td>{{ sale.customer_name|default:"Walk-in" }}</td>
       <td>{{ sale.sold_by.get_full_name|default:sale.sold_by.username }}</td>
-      <td>{{ sale.dashboard_total|floatformat:2 }}</td>
+      <td>{{ sale.dashboard_total|floatformat:2|intcomma }}</td>
       <td>
         {% if sale.status == "reversed" %}
           <span class="status danger">Undone</span>
@@ -90,7 +91,10 @@
 <script>
 (() => {
   const grid = document.querySelector("[data-stats-url]");
-  const formatMoney = (value) => Number(value || 0).toFixed(2);
+  const formatMoney = (value) => new Intl.NumberFormat("en-KE", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(Number(value || 0));
   const refresh = async () => {
     try {
       const response = await fetch(grid.dataset.statsUrl, {

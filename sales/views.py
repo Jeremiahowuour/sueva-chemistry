@@ -170,7 +170,7 @@ def staff_overview(request):
     low_stock = [
         row
         for row in _stock_product_rows(today, shop_ids=shop_ids)
-        if row["stock_units"] <= row["reorder_level"]
+        if 0 < row["stock_units"] <= row["reorder_level"]
     ][:8]
     return render(
         request,
@@ -690,7 +690,7 @@ def _shop_alert_rows(alert_type, today, shop_ids):
             low_stock = [
                 row
                 for row in _stock_product_rows(today, shop_ids=[shop.pk])
-                if row["stock_units"] <= row["reorder_level"]
+                if 0 < row["stock_units"] <= row["reorder_level"]
             ]
             card["low_stock_products"] = len(low_stock)
         elif alert_type == "expired":
@@ -895,7 +895,7 @@ def inventory_alert(request, alert_type, shop_id=None):
         "expiring-30": "Expiring in 15–30 days",
         "expiring-90": "Expiring in 31–90 days",
         "expiring-30-90": "Expiring in 30–90 days",
-        "low-stock": "Low stock / reorder list",
+        "low-stock": "Medicines to reorder",
         "profit-today": "Today's profit breakdown",
         "profit-month": "This month's profit breakdown",
     }
@@ -1073,7 +1073,7 @@ def inventory_alert(request, alert_type, shop_id=None):
         context["products"] = [
             row
             for row in _stock_product_rows(today, shop_ids=visible_shop_ids)
-            if row["stock_units"] <= row["reorder_level"]
+            if 0 < row["stock_units"] <= row["reorder_level"]
         ]
     elif alert_type in {"profit-today", "profit-month"}:
         queryset = Sale.objects.filter(status=Sale.Status.COMPLETED)

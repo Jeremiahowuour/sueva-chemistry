@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load humanize %}
 {% block title %}{{ title }} · Sueva Enterprises{% endblock %}
 {% block content %}
 <div class="page-heading"><div><p class="eyebrow">MANAGEMENT PORTAL</p><h1>{{ title }}</h1><p class="muted">{% if selected_shop %}{{ selected_shop.name }}{% else %}All accessible shops{% endif %} · {{ today|date:"d M Y" }}</p></div><div class="management-actions">{% if selected_shop and is_owner %}<a class="text-action" href="{% url 'inventory_alert' alert_type=alert_type %}">← All shops</a>{% endif %}<a class="text-action" href="{% url 'management' %}">← Management dashboard</a></div></div>
@@ -10,13 +11,13 @@
     {% if alert_type == "available-stock" %}
       <p class="shop-address">{{ shop.available_units }} sellable units</p>
       <p class="shop-phone">{{ shop.available_products }} active medicines with stock</p>
-      <p class="shop-phone">Retail value: <strong>KSh {{ shop.retail_stock_value|floatformat:2 }}</strong></p>
-      <p class="shop-phone">Wholesale value: <strong>KSh {{ shop.wholesale_stock_value|floatformat:2 }}</strong></p>
-      <p class="shop-phone">Buying cost: <strong>KSh {{ shop.stock_value|floatformat:2 }}</strong></p>
+      <p class="shop-phone">Retail value: <strong>KSh {{ shop.retail_stock_value|floatformat:2|intcomma }}</strong></p>
+      <p class="shop-phone">Wholesale value: <strong>KSh {{ shop.wholesale_stock_value|floatformat:2|intcomma }}</strong></p>
+      <p class="shop-phone">Buying cost: <strong>KSh {{ shop.stock_value|floatformat:2|intcomma }}</strong></p>
     {% elif alert_type == "sold-today" or alert_type == "sold-month" %}
       <p class="shop-address">{{ shop.sold_units }} units sold</p><p class="shop-phone">{{ shop.sold_lines }} sale lines</p>
     {% elif alert_type == "profit-today" or alert_type == "profit-month" %}
-      <p class="shop-address">Net profit: <strong>KSh {{ shop.profit|floatformat:2 }}</strong></p><p class="shop-phone">Revenue: KSh {{ shop.revenue|floatformat:2 }}</p>
+      <p class="shop-address">Net profit: <strong>KSh {{ shop.profit|floatformat:2|intcomma }}</strong></p><p class="shop-phone">Revenue: KSh {{ shop.revenue|floatformat:2|intcomma }}</p>
     {% elif alert_type == "low-stock" %}
       <p class="shop-address">{{ shop.low_stock_products }} products to reorder</p>
     {% else %}
@@ -36,7 +37,7 @@
     </div>
     <p class="shop-address">{{ shop.available_units }} sellable units</p>
     <p class="shop-phone">{{ shop.available_products }} active medicines with stock</p>
-    <p class="shop-phone">Stock value at buying cost: <strong>{{ shop.stock_value|floatformat:2 }}</strong></p>
+    <p class="shop-phone">Stock value at buying cost: <strong>{{ shop.stock_value|floatformat:2|intcomma }}</strong></p>
   </a>
   {% empty %}<p class="empty-state">No active shops are available.</p>{% endfor %}
 </section>
@@ -51,7 +52,7 @@
 {% endif %}
 {% elif alert_type == "sold-today" or alert_type == "sold-month" %}
 <section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Shop</th><th>Mode</th><th>Customer / clinic</th><th>Medicine</th><th>Qty</th><th>Base units</th><th>Revenue</th><th>Cashier</th></tr></thead><tbody>
-{% for item in sold_items %}<tr><td>{{ item.sale__created_at|date:"d M Y H:i" }}</td><td>{{ item.sale__shop__name }}</td><td><span class="mode-badge {{ item.sale__mode }}">{{ item.sale__mode }}</span></td><td>{{ item.sale__customer_name|default:"Walk-in" }}</td><td>{{ item.product_name }}</td><td>{{ item.quantity }} {{ item.sales_unit }}</td><td>{{ item.quantity_base_units }}</td><td>{{ item.revenue|floatformat:2 }}</td><td>{{ item.sale__sold_by__username }}</td></tr>{% empty %}<tr><td colspan="9" class="empty-state">No completed sales in this period.</td></tr>{% endfor %}
+{% for item in sold_items %}<tr><td>{{ item.sale__created_at|date:"d M Y H:i" }}</td><td>{{ item.sale__shop__name }}</td><td><span class="mode-badge {{ item.sale__mode }}">{{ item.sale__mode }}</span></td><td>{{ item.sale__customer_name|default:"Walk-in" }}</td><td>{{ item.product_name }}</td><td>{{ item.quantity }} {{ item.sales_unit }}</td><td>{{ item.quantity_base_units }}</td><td>{{ item.revenue|floatformat:2|intcomma }}</td><td>{{ item.sale__sold_by__username }}</td></tr>{% empty %}<tr><td colspan="9" class="empty-state">No completed sales in this period.</td></tr>{% endfor %}
 </tbody></table></div></section>
 {% elif alert_type == "expired" %}
 <section class="panel"><div class="panel-head"><div><h2>Expired active batches</h2><p class="muted">Quarantining or disposing removes stock from saleable inventory.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Shop</th><th>Medicine</th><th>SKU</th><th>Batch</th><th>Quantity</th><th>Expired</th><th>Location</th><th>Action</th></tr></thead><tbody>
@@ -67,10 +68,10 @@
 {% for product in products %}<tr><td>{{ product.shop_name }}</td><td>{{ product.name }}</td><td>{{ product.sku }}</td><td><span class="stock-count low">{{ product.stock_units }} {{ product.base_unit }}</span></td><td>{{ product.reorder_level }}</td></tr>{% empty %}<tr><td colspan="5" class="empty-state">No products currently need reordering.</td></tr>{% endfor %}
 </tbody></table></div></section>
 {% elif alert_type == "profit-today" or alert_type == "profit-month" %}
-<section class="metric-grid two"><article class="metric-card retail-accent"><span class="metric-label">Retail</span><strong>Net profit {{ split.retail.profit|floatformat:2 }}</strong><small>Revenue {{ split.retail.revenue|floatformat:2 }}</small></article><article class="metric-card wholesale-accent"><span class="metric-label">Wholesale</span><strong>Net profit {{ split.wholesale.profit|floatformat:2 }}</strong><small>Revenue {{ split.wholesale.revenue|floatformat:2 }}</small></article></section>
-<section class="panel"><div class="panel-head"><div><h2>Combined total</h2><p class="muted">{% if alert_type == "profit-today" %}Completed sales today{% else %}Completed sales this calendar month (reporting starts {{ financial_reporting_start_date|date:"d M Y" }}){% endif %}</p></div></div><div class="profit-summary"><div><span>Revenue</span><strong>KSh {{ totals.revenue|floatformat:2 }}</strong></div><div><span>Net profit</span><strong>KSh {{ totals.profit|floatformat:2 }}</strong></div></div></section>
+<section class="metric-grid two"><article class="metric-card retail-accent"><span class="metric-label">Retail</span><strong>Net profit {{ split.retail.profit|floatformat:2|intcomma }}</strong><small>Revenue {{ split.retail.revenue|floatformat:2|intcomma }}</small></article><article class="metric-card wholesale-accent"><span class="metric-label">Wholesale</span><strong>Net profit {{ split.wholesale.profit|floatformat:2|intcomma }}</strong><small>Revenue {{ split.wholesale.revenue|floatformat:2|intcomma }}</small></article></section>
+<section class="panel"><div class="panel-head"><div><h2>Combined total</h2><p class="muted">{% if alert_type == "profit-today" %}Completed sales today{% else %}Completed sales this calendar month (reporting starts {{ financial_reporting_start_date|date:"d M Y" }}){% endif %}</p></div></div><div class="profit-summary"><div><span>Revenue</span><strong>KSh {{ totals.revenue|floatformat:2|intcomma }}</strong></div><div><span>Net profit</span><strong>KSh {{ totals.profit|floatformat:2|intcomma }}</strong></div></div></section>
 <section class="panel"><div class="panel-head"><div><h2>Sales contributing to profit</h2><p class="muted">Itemized completed sales; values are shown only to the Owner.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Sale</th><th>Mode</th><th>Medicine</th><th>Quantity</th><th>Revenue</th><th>Net profit</th></tr></thead><tbody>
-{% for item in profit_items %}<tr><td>{{ item.sale__created_at|date:"d M Y H:i" }}</td><td>#{{ item.sale_id }}</td><td><span class="mode-badge {{ item.sale__mode }}">{{ item.sale__mode }}</span></td><td>{{ item.product_name }}</td><td>{{ item.quantity }} {{ item.sales_unit }} ({{ item.quantity_base_units }} units)</td><td>KSh {{ item.revenue|floatformat:2 }}</td><td>KSh {{ item.profit|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="7" class="empty-state">No completed sale items in this period.</td></tr>{% endfor %}
+{% for item in profit_items %}<tr><td>{{ item.sale__created_at|date:"d M Y H:i" }}</td><td>#{{ item.sale_id }}</td><td><span class="mode-badge {{ item.sale__mode }}">{{ item.sale__mode }}</span></td><td>{{ item.product_name }}</td><td>{{ item.quantity }} {{ item.sales_unit }} ({{ item.quantity_base_units }} units)</td><td>KSh {{ item.revenue|floatformat:2|intcomma }}</td><td>KSh {{ item.profit|floatformat:2|intcomma }}</td></tr>{% empty %}<tr><td colspan="7" class="empty-state">No completed sale items in this period.</td></tr>{% endfor %}
 </tbody></table></div></section>
 {% endif %}
 {% endblock %}

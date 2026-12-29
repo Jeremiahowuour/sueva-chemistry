@@ -3,7 +3,8 @@ from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.template import Context, Template
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
 from .forms import StaffForm, StockInForm
@@ -26,7 +27,26 @@ from .services import (
     reverse_sale,
     sales_summary,
     sellable_products,
+    inventory_kpis,
 )
+
+
+class CurrencyFormattingTests(SimpleTestCase):
+    def test_currency_amounts_use_thousands_separators(self):
+        template = Template(
+            "{% load humanize %}{{ amount|floatformat:2|intcomma }}"
+        )
+        examples = (
+            (Decimal("1000"), "1,000.00"),
+            (Decimal("1000000"), "1,000,000.00"),
+            (Decimal("-1234.5"), "-1,234.50"),
+        )
+
+        for amount, expected in examples:
+            with self.subTest(amount=amount):
+                self.assertEqual(
+                    template.render(Context({"amount": amount})), expected
+                )
 
 
 class SalesWorkflowTests(TestCase):
@@ -1456,3 +1476,45 @@ class SalesWorkflowTests(TestCase):
 
         self.assertContains(inactive_account, "This staff account is inactive")
         self.assertContains(no_active_shop, "No active shop is assigned")
+
+    def test_low_stock_alerts_only_count_available_units_in_each_shop(self):
+        self.batch.quantity_remaining = 0
+        self.batch.save(update_fields=["quantity_remaining"])
+        self.product.reorder_level = 20
+        self.product.save(update_fields=["reorder_level"])
+
+        second_shop = Shop.objects.create(name="Second Low Stock Shop")
+        second_product = self.create_shop_product(
+            second_shop,
+            reorder_level=20,
+        )
+        StockBatch.objects.create(
+            product=second_product,
+            shop=second_shop,
+            batch_code="LOW-STOCK-SECOND",
+            quantity_received=8,
+            quantity_remaining=8,
+            expiry_date=timezone.localdate() + timedelta(days=90),
+            buying_price_per_base_unit=Decimal("0.10"),
+            received_by=self.user,
+        )
+
+        stats = inventory_kpis(
+            shop_ids=[self.batch.shop_id, second_shop.pk],
+            today=timezone.localdate(),
+        )
+        owner = get_user_model().objects.create_superuser(
+            username="low-stock-owner",
+            password="test-password",
+            email="low-stock-owner@example.com",
+        )
+        self.client.force_login(owner)
+        alert = self.client.get("/admin-portal/alerts/low-stock/")
+        cards = {
+            card["id"]: card for card in alert.context["shop_alert_cards"]
+        }
+
+        self.assertEqual(stats["low_stock_products"], 1)
+        self.assertEqual(alert.status_code, 200)
+        self.assertEqual(cards[self.batch.shop_id]["low_stock_products"], 0)
+        self.assertEqual(cards[second_shop.pk]["low_stock_products"], 1)
