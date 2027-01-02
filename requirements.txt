@@ -1,1 +1,2 @@
 Django>=5.2,<6.1
+reportlab>=4.2,<5.0

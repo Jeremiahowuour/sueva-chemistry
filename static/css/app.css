@@ -804,6 +804,11 @@ select {
   margin-bottom: 14px;
 }
 
+.receipt-actions > div {
+  display: flex;
+  gap: 8px;
+}
+
 .receipt {
   max-width: 760px;
   margin: 0 auto;

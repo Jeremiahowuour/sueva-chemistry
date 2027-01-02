@@ -181,6 +181,19 @@ class SalesWorkflowTests(TestCase):
         self.assertEqual(item.cost, Decimal("10.00"))
         self.assertEqual(sale.profit, Decimal("8.00"))
 
+        self.profile.role = UserProfile.Role.WHOLESALE_CLERK
+        self.profile.save(update_fields=["role"])
+        self.client.force_login(self.user)
+        pdf_response = self.client.get(
+            f"/sales/receipt/{sale.pk}/download/"
+        )
+        self.assertEqual(pdf_response.status_code, 200)
+        self.assertTrue(pdf_response.content.startswith(b"%PDF-"))
+        self.assertIn(
+            f"sueva-receipt-{sale.pk}-wholesale.pdf",
+            pdf_response["Content-Disposition"],
+        )
+
     def test_wholesale_sale_below_fefo_cost_is_rejected_without_consuming_stock(self):
         self.product.wholesale_selling_price = Decimal("0.09")
         self.product.save(update_fields=["wholesale_selling_price"])
@@ -400,7 +413,38 @@ class SalesWorkflowTests(TestCase):
         self.assertEqual(receipt_response.status_code, 200)
         self.assertNotIn("cost", receipt_response.context["sale"])
         self.assertNotIn("buying_price_per_base_unit", receipt_response.context["sale"]["lines"][0])
+        self.assertContains(receipt_response, "Download PDF")
 
+        pdf_response = self.client.get(
+            f"/sales/receipt/{sale.pk}/download/"
+        )
+        self.assertEqual(pdf_response.status_code, 200)
+        self.assertEqual(pdf_response["Content-Type"], "application/pdf")
+        self.assertIn("attachment;", pdf_response["Content-Disposition"])
+        self.assertTrue(pdf_response.content.startswith(b"%PDF-"))
+        self.assertTrue(pdf_response.content.rstrip().endswith(b"%%EOF"))
+
+        owner = get_user_model().objects.create_superuser(
+            username="receipt-owner",
+            password="test-password",
+            email="receipt-owner@example.com",
+        )
+        self.client.force_login(owner)
+        owner_pdf_response = self.client.get(
+            f"/sales/receipt/{sale.pk}/download/"
+        )
+        self.assertEqual(owner_pdf_response.status_code, 200)
+        self.assertTrue(owner_pdf_response.content.startswith(b"%PDF-"))
+
+        other_staff = get_user_model().objects.create_user(
+            username="other-receipt-staff",
+            password="test-password",
+        )
+        self.client.force_login(other_staff)
+        self.assertEqual(
+            self.client.get(f"/sales/receipt/{sale.pk}/download/").status_code,
+            403,
+        )
     def test_wholesale_cashier_is_redirected_to_wholesale_and_retail_is_denied(self):
         self.profile.role = UserProfile.Role.WHOLESALE_CLERK
         self.profile.save()

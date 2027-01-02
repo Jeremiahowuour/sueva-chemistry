@@ -1,6 +1,19 @@
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
+from html import escape
+from io import BytesIO
+from pathlib import Path
+
+import reportlab
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
@@ -12,7 +25,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum, Value
 from django.db.models.functions import Coalesce
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -531,8 +544,7 @@ def draft_complete(request, sale_id):
     return redirect("sale_receipt", sale_id=sale.pk)
 
 
-@login_required
-def sale_receipt(request, sale_id):
+def _sale_receipt_data(request, sale_id):
     sale = get_object_or_404(
         Sale.objects.select_related("sold_by").prefetch_related("items"),
         pk=sale_id,
@@ -565,7 +577,246 @@ def sale_receipt(request, sale_id):
         "total": total,
         "lines": lines,
     }
+    return receipt
+
+
+@login_required
+def sale_receipt(request, sale_id):
+    receipt = _sale_receipt_data(request, sale_id)
     return render(request, "sales/receipt.html", {"sale": receipt})
+
+
+def _register_receipt_fonts():
+    if "SuevaReceipt" in pdfmetrics.getRegisteredFontNames():
+        return
+    font_dir = Path(reportlab.__file__).parent / "fonts"
+    pdfmetrics.registerFont(TTFont("SuevaReceipt", str(font_dir / "Vera.ttf")))
+    pdfmetrics.registerFont(TTFont("SuevaReceipt-Bold", str(font_dir / "VeraBd.ttf")))
+
+
+def _receipt_pdf(receipt):
+    _register_receipt_fonts()
+    buffer = BytesIO()
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=18 * mm,
+        leftMargin=18 * mm,
+        topMargin=18 * mm,
+        bottomMargin=18 * mm,
+        title=f"Sueva Enterprises receipt #{receipt['id']}",
+        author="Sueva Enterprises",
+    )
+    base_styles = getSampleStyleSheet()
+    styles = {
+        "brand": ParagraphStyle(
+            "ReceiptBrand",
+            parent=base_styles["Title"],
+            fontName="SuevaReceipt-Bold",
+            fontSize=19,
+            leading=23,
+            textColor=colors.HexColor("#195c4b"),
+            alignment=TA_CENTER,
+            spaceAfter=3,
+        ),
+        "subtitle": ParagraphStyle(
+            "ReceiptSubtitle",
+            parent=base_styles["Normal"],
+            fontName="SuevaReceipt",
+            fontSize=10,
+            leading=14,
+            alignment=TA_CENTER,
+            textColor=colors.HexColor("#52615c"),
+            spaceAfter=14,
+        ),
+        "body": ParagraphStyle(
+            "ReceiptBody",
+            parent=base_styles["Normal"],
+            fontName="SuevaReceipt",
+            fontSize=9,
+            leading=13,
+            textColor=colors.HexColor("#1d2925"),
+        ),
+        "small": ParagraphStyle(
+            "ReceiptSmall",
+            parent=base_styles["Normal"],
+            fontName="SuevaReceipt",
+            fontSize=8,
+            leading=11,
+            textColor=colors.HexColor("#52615c"),
+        ),
+        "table_header": ParagraphStyle(
+            "ReceiptTableHeader",
+            parent=base_styles["Normal"],
+            fontName="SuevaReceipt-Bold",
+            fontSize=8,
+            leading=10,
+            textColor=colors.white,
+        ),
+        "table_body": ParagraphStyle(
+            "ReceiptTableBody",
+            parent=base_styles["Normal"],
+            fontName="SuevaReceipt",
+            fontSize=8,
+            leading=11,
+            textColor=colors.HexColor("#1d2925"),
+        ),
+        "right": ParagraphStyle(
+            "ReceiptRight",
+            parent=base_styles["Normal"],
+            fontName="SuevaReceipt",
+            fontSize=8,
+            leading=11,
+            alignment=TA_RIGHT,
+            textColor=colors.HexColor("#1d2925"),
+        ),
+        "total": ParagraphStyle(
+            "ReceiptTotal",
+            parent=base_styles["Normal"],
+            fontName="SuevaReceipt-Bold",
+            fontSize=10,
+            leading=13,
+            alignment=TA_RIGHT,
+            textColor=colors.HexColor("#195c4b"),
+        ),
+    }
+
+    def paragraph(value, style):
+        return Paragraph(escape(str(value)), styles[style])
+
+    def format_money(value, places=2, trim=False):
+        formatted = f"{Decimal(value):,.{places}f}"
+        if trim and "." in formatted:
+            formatted = formatted.rstrip("0").rstrip(".")
+        return formatted
+
+    subtitle = (
+        "Wholesale delivery note / invoice"
+        if receipt["mode"] == Sale.Mode.WHOLESALE
+        else "Retail receipt"
+    )
+    created_at = timezone.localtime(receipt["created_at"])
+    story = [
+        paragraph("Sueva Enterprises", "brand"),
+        paragraph(subtitle, "subtitle"),
+    ]
+    metadata = [
+        [
+            paragraph("Invoice", "small"),
+            paragraph(f"#{receipt['id']}", "body"),
+            paragraph("Shop", "small"),
+            paragraph(receipt["shop"].name, "body"),
+        ],
+        [
+            paragraph("Date", "small"),
+            paragraph(created_at.strftime("%d %b %Y, %H:%M"), "body"),
+            paragraph("Served by", "small"),
+            paragraph(receipt["sold_by_name"], "body"),
+        ],
+        [
+            paragraph("Payment", "small"),
+            paragraph(receipt["payment_mode"], "body"),
+            paragraph("Status", "small"),
+            paragraph(
+                "Draft · no stock reserved"
+                if receipt["status"] == Sale.Status.DRAFT
+                else "Completed",
+                "body",
+            ),
+        ],
+    ]
+    metadata_table = Table(metadata, colWidths=[22 * mm, 55 * mm, 25 * mm, 68 * mm])
+    metadata_table.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f3f7f5")),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#dce7e1")),
+            ]
+        )
+    )
+    story.extend([metadata_table, Spacer(1, 12)])
+    if receipt["customer_name"]:
+        customer = receipt["customer_name"]
+        if receipt["customer_phone"]:
+            customer = f"{customer} · {receipt['customer_phone']}"
+        story.extend(
+            [
+                paragraph(f"Customer / clinic: {customer}", "body"),
+                Spacer(1, 10),
+            ]
+        )
+
+    rows = [[
+        paragraph("Item", "table_header"),
+        paragraph("Qty", "table_header"),
+        paragraph("Price (KSh)", "table_header"),
+        paragraph("Amount (KSh)", "table_header"),
+    ]]
+    for item in receipt["lines"]:
+        rows.append(
+            [
+                paragraph(item["product_name"], "table_body"),
+                paragraph(f'{item["quantity"]} {item["sales_unit"]}', "table_body"),
+                paragraph(format_money(item["unit_price"], 6, trim=True), "right"),
+                paragraph(format_money(item["revenue"]), "right"),
+            ]
+        )
+    rows.append(
+        [
+            "",
+            "",
+            paragraph("Total", "total"),
+            paragraph(f'KSh {format_money(receipt["total"])}', "total"),
+        ]
+    )
+    items_table = Table(
+        rows,
+        colWidths=[195, 57, 82, document.width - 334],
+        repeatRows=1,
+        hAlign="LEFT",
+    )
+    items_table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#195c4b")),
+                ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#f3f7f5")),
+                ("LINEBELOW", (0, 0), (-1, 0), 0.7, colors.HexColor("#195c4b")),
+                ("LINEBELOW", (0, 1), (-1, -2), 0.35, colors.HexColor("#dce7e1")),
+                ("LINEABOVE", (0, -1), (-1, -1), 0.7, colors.HexColor("#195c4b")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("ALIGN", (1, 0), (1, -1), "LEFT"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                ("TOPPADDING", (0, 0), (-1, -1), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                ("SPAN", (0, -1), (1, -1)),
+            ]
+        )
+    )
+    story.extend([items_table, Spacer(1, 14)])
+    note = (
+        "Please verify quantities and batch expiry on delivery. Thank you for your business."
+        if receipt["mode"] == Sale.Mode.WHOLESALE
+        else "Thank you. Get well soon."
+    )
+    story.append(Paragraph(escape(note), styles["small"]))
+    document.build(story)
+    return buffer.getvalue()
+
+
+@login_required
+def sale_receipt_pdf(request, sale_id):
+    receipt = _sale_receipt_data(request, sale_id)
+    filename = f"sueva-receipt-{receipt['id']}-{receipt['mode']}.pdf"
+    response = HttpResponse(_receipt_pdf(receipt), content_type="application/pdf")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 def _stock_product_rows(today, *, shop_ids=None):

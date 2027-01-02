@@ -2,7 +2,7 @@
 {% load humanize %}
 {% block title %}Receipt #{{ sale.id }} · Sueva Enterprises{% endblock %}
 {% block content %}
-<div class="receipt-actions"><a class="text-action" href="{% url 'shop_sales_mode' shop_id=sale.shop.id mode=sale.mode %}">← Back to {{ sale.shop.name }} {{ sale.mode }} sales</a><button class="button secondary" onclick="window.print()">Print</button></div>
+<div class="receipt-actions"><a class="text-action" href="{% url 'shop_sales_mode' shop_id=sale.shop.id mode=sale.mode %}">← Back to {{ sale.shop.name }} {{ sale.mode }} sales</a><div><a class="button primary" href="{% url 'sale_receipt_pdf' sale_id=sale.id %}">Download PDF</a><button class="button secondary" type="button" onclick="window.print()">Print</button></div></div>
 <article class="receipt panel {{ sale.mode }}">
   <div class="receipt-brand"><span class="brand-mark">S</span><div><h1>Sueva Enterprises</h1><p class="muted">{% if sale.mode == "wholesale" %}Wholesale delivery note / invoice{% else %}Retail receipt{% endif %}</p></div></div>
   <div class="receipt-meta"><span>Invoice <strong>#{{ sale.id }}</strong></span><span>Shop: {{ sale.shop.name }}</span><span>{{ sale.created_at|date:"d M Y, H:i" }}</span><span>Served by {{ sale.sold_by_name }}</span><span>{{ sale.payment_mode }}</span>{% if sale.status == "draft" %}<strong class="status warning">Draft · no stock reserved</strong>{% endif %}</div>

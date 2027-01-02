@@ -33,6 +33,11 @@ urlpatterns = [
         name="draft_complete",
     ),
     path("sales/receipt/<int:sale_id>/", views.sale_receipt, name="sale_receipt"),
+    path(
+        "sales/receipt/<int:sale_id>/download/",
+        views.sale_receipt_pdf,
+        name="sale_receipt_pdf",
+    ),
     path("admin-portal/", views.management, name="management"),
     path("admin-portal/shops/", views.shop_list, name="shops"),
     path("admin-portal/shops/new/", views.shop_create, name="shop_create"),
