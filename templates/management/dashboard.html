@@ -106,7 +106,10 @@
       const stats = await response.json();
       grid.querySelectorAll("[data-stat]").forEach((node) => {
         const key = node.dataset.stat;
-        if (Object.prototype.hasOwnProperty.call(stats, key)) node.textContent = stats[key];
+        if (Object.prototype.hasOwnProperty.call(stats, key)) {
+          const isCurrency = key === "retail_stock_value" || key === "wholesale_stock_value";
+          node.textContent = isCurrency ? formatMoney(stats[key]) : stats[key];
+        }
       });
       if (Array.isArray(stats.shop_stock)) {
         grid.querySelectorAll("[data-shop-card]").forEach((card) => {
